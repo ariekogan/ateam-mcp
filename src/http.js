@@ -249,10 +249,9 @@ export function startHttpServer(port = 3100) {
           if (inner) {
             inner.sessionId = newSessionId;
             inner._initialized = true;
-            // Neutralize session-id validation for this transport — the client's header
-            // still carries the stale id and the SDK would otherwise 404. We trust that
-            // we already looked up the transport ourselves.
-            inner.validateSession = () => undefined;
+            // Disable session id check by pretending this transport is in stateless mode:
+            // when `sessionIdGenerator === undefined`, validateSession() returns early.
+            inner.sessionIdGenerator = undefined;
             // Also accept any protocol version the client sends.
             inner.validateProtocolVersion = () => undefined;
           }
