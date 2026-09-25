@@ -1224,8 +1224,9 @@ export const tools = [
     name: "ateam_delete_skill",
     core: true,
     description:
-      "⚠️ IRREVERSIBLE in Core + Builder FS — kills the running MCP process, unregisters from skill registry, deletes the Mongo record, drops from solution.skills[] and solution.linked_skills, and removes the skill's files from Builder FS. " +
-      "REQUIRES `confirm:true`. RECOVERY: the skill still lives in GitHub — `ateam_github_pull` rebuilds the whole solution (no per-skill restore path).",
+      "⚠️ IRREVERSIBLE — kills the running MCP process, unregisters from skill registry, deletes the Mongo record, drops from solution.skills[] and solution.linked_skills, removes the skill's files from Builder FS, and deletes `skills/<id>/` from the repo on main AND dev. " +
+      "No copy is kept, so `ateam_github_pull` will NOT bring it back. To keep the definition, read it (ateam_get_solution / ateam_github_read) BEFORE deleting. `github.ok:false` in the response means the repo copy is still there. " +
+      "REQUIRES `confirm:true`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -6195,8 +6196,8 @@ export const handlers = {
     if (confirm !== true) {
       return {
         ok: false,
-        error: `⚠️ REFUSED: ateam_delete_skill requires confirm:true. Kills the running MCP process and deletes the skill from Core + Builder FS. GitHub source is preserved — ateam_github_pull rebuilds the whole solution.`,
-        recovery: "ateam_github_pull(solution_id, ref:'main') — no per-skill restore path",
+        error: `⚠️ REFUSED: ateam_delete_skill requires confirm:true. Kills the running MCP process and deletes the skill from Core, Builder FS and the repo (skills/<id>/ on main and dev). No copy is kept.`,
+        recovery: "To keep the definition, read it (ateam_get_solution / ateam_github_read) BEFORE deleting — nothing can restore it afterwards",
       };
     }
     return del(`/deploy/solutions/${solution_id}/skills/${skill_id}`, sid);
