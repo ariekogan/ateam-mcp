@@ -1250,9 +1250,9 @@ export const tools = [
     core: true,
     description:
       "⚠️ CASCADING — any skill whose engine.bootstrap_tools or tools[] name a tool from this connector will FAIL its next execution. " +
-      "Stops and deletes the connector from A-Team Core; drops references from the solution definition (grants, platform_connectors, ui_plugins ids starting `mcp:<connector-id>:*`) and skill definitions (connectors array); cleans up mcp-store files. " +
-      "ALSO REMOVES THE SOURCE: `connectors/<id>/` is deleted from the repo (main AND dev) in the same call, so the delete is DURABLE. " +
-      "This CHANGED on 2026-08-23 — it used to preserve the source and name `ateam_build_and_run(github:true)` as a way to resurrect. That made a delete undo itself on a later publish, and only in some states, since connectors[] is synthesized from mcp_store keys ONLY when it is empty. If you want the code kept, copy it out (ateam_get_connector_source) BEFORE deleting. If the repo removal fails the response says so under `github` — Core is clean but the source is still there. " +
+      "DURABLE — one call removes the connector everywhere it lives: stops and deletes it from A-Team Core; drops its references from the solution definition (grants, platform_connectors, ui_plugins ids starting `mcp:<connector-id>:*`) and skill definitions (connectors array); deletes `connectors/<id>/` from the repo on main AND dev; and deletes the Builder-FS authored source (the mcp-store slot and every legacy solution-pack copy). " +
+      "No copy is kept, so nothing can resurrect it — `ateam_build_and_run(github:true)` and `ateam_github_pull` will NOT bring it back. To keep the code, copy it out with ateam_get_connector_source BEFORE deleting. " +
+      "A partial removal is reported, not hidden: `github.ok:false` means the repo source is still there; `results.mcp_store_deleted:false` means Builder-FS source remains (`results.mcp_store_removed` lists what did go). " +
       "REQUIRES `confirm:true`.",
     inputSchema: {
       type: "object",
@@ -6206,8 +6206,8 @@ export const handlers = {
     if (confirm !== true) {
       return {
         ok: false,
-        error: `⚠️ REFUSED: ateam_delete_connector requires confirm:true. Cascading — any skill wired to this connector's tools will fail its next execution. GitHub source is preserved.`,
-        recovery: "ateam_build_and_run(solution_id, github:true) can resurrect from GitHub",
+        error: `⚠️ REFUSED: ateam_delete_connector requires confirm:true. Cascading — any skill wired to this connector's tools will fail its next execution. Durable — removes the connector from Core, the solution/skill references, the repo source (connectors/<id>/ on main and dev) and the Builder-FS source. No copy is kept.`,
+        recovery: "To keep the code, copy it out with ateam_get_connector_source(solution_id, connector_id) BEFORE deleting — nothing can resurrect it afterwards",
       };
     }
     return del(`/deploy/solutions/${solution_id}/connectors/${connector_id}`, sid);
