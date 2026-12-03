@@ -1701,7 +1701,7 @@ export const tools = [
         environment: {
           type: "string",
           enum: ["prod", "dev"],
-          description: "Personal sign-in only: which environment the workspace is in, when the same name exists in both (or to list only one). Leave it out otherwise.",
+          description: "Personal sign-in only: which environment the workspace is in, when the same name exists in both (or to list only one). Leave it out otherwise. The DEV connector works in DEV only: \"dev\" changes nothing there, \"prod\" is refused.",
         },
       },
     },
@@ -9639,6 +9639,13 @@ function summarizeSpecResult(result) {
  * holds the person's DEV workspaces, and a DEV workspace is switched to through the DEV connector. Linking DEV (one
  * approval there) starts only when asked for DEV by name (environment "dev"), so a mistyped name never opens a DEV
  * request.
+ *
+ * `environment` NAMING THIS CONNECTOR'S OWN ENVIRONMENT IS NO REQUEST FOR THE OTHER ONE. The list tags every workspace
+ * with its environment, so an agent hands that tag back. The DEV connector used to send environment "dev" down the
+ * DEV-link path, which exists only on the production connector, and so refused its own workspaces ("does not reach DEV
+ * workspaces"); the agent then went to the production connector, which asked the person for a DEV approval they never
+ * needed (Arie, 2026-12-03). And environment "prod" there fell through to a DEV workspace of that name. The link goes
+ * one way, production to DEV: on the DEV connector "dev" is an ordinary switch and "prod" is refused by name.
  */
 async function switchGrantWorkspace(grant, { tenant, confirm_prod, environment }, sessionId) {
   const wanted = typeof tenant === "string" ? tenant.trim().toLowerCase() : "";
@@ -9646,7 +9653,15 @@ async function switchGrantWorkspace(grant, { tenant, confirm_prod, environment }
   const offer = offerOf(grant.gid);
   const remote = remoteOf(grant.gid);
 
-  if (wantEnv === "dev") return switchToDev(grant, { wanted, offer, remote, start: true }, sessionId);
+  if (wantEnv === "prod" && grant.env === "dev") {
+    return {
+      ok: false,
+      code: "OTHER_ENVIRONMENT",
+      message: "This is the DEV connector: it works in the user's DEV workspaces only and never reaches a PROD one. Nothing changed. " +
+        "For a DEV workspace, call ateam_switch_workspace without environment. A PROD workspace is reached through the production A-Team connector.",
+    };
+  }
+  if (wantEnv === "dev" && grant.env !== "dev") return switchToDev(grant, { wanted, offer, remote, start: true }, sessionId);
 
   const listed = await listGrantWorkspaces(grant.token);
   if (!listed.ok) return { ok: false, code: refusalCode(listed), message: `Could not list your workspaces: ${refusalText(listed)}` };

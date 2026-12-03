@@ -348,6 +348,68 @@ test("only a production grant gets the link, and only to the address this server
   clearSession(s);
 });
 
+/** A Core that is not production's: the DEV one (or any deployment whose grants carry `env`), with the person's workspaces there. */
+function ownCore({ env = "dev", email = "arie@x.com", workspaces = [{ tenant: "walk-guide-hud", name: "Walk Guide" }, { tenant: "ada", name: "Ada" }] } = {}) {
+  const g = { lastTenant: null };
+  const calls = [];
+  _setCoreFetch(async (_url, init) => {
+    const { method, params } = JSON.parse(init.body).params.arguments;
+    calls.push({ method, params });
+    let out;
+    if (method === "resolve") out = { ok: true, gid: "g1", userId: "u1", email, env, exp: Math.floor(Date.now() / 1000) + 900, lastTenant: g.lastTenant, remote: null, link: null };
+    else if (method === "listWorkspaces") out = { ok: true, env, current: g.lastTenant, workspaces: workspaces.map((w) => ({ ...w, role: "owner" })) };
+    else if (method === "workspaceKey") { g.lastTenant = params.tenant; out = { ok: true, tenant: params.tenant, name: workspaces.find((w) => w.tenant === params.tenant)?.name, env, api_key: `adas_${env}_${params.tenant}_${HEX}`, key_minted_by: null, person: { email } }; }
+    else out = { ok: true };
+    return json(200, { jsonrpc: "2.0", id: 1, result: { structuredContent: out } });
+  });
+  return { g, calls };
+}
+
+test("the DEV connector asked for environment \"dev\": its own environment, an ordinary switch", async () => {
+  // Arie, 2026-12-03. He had just connected Claude to the DEV connector and sent the Connect page's own sentence,
+  // "…in my dev workspace \"walk-guide-hud\"". Claude listed his workspaces there (each one tagged environment "dev"),
+  // then asked for walk-guide-hud with environment "dev". The DEV connector answered DEV_LINK_OFF, "This connector
+  // does not reach DEV workspaces", so Claude went to the other connector of the same name, production's, which asked
+  // him for a DEV approval. Naming the environment a connector IS in is true, and must change nothing.
+  const core = ownCore();
+  const dev = devConnector();
+  const s = sid();
+  await seedGrantSession(req("atg_d2", { env: "dev", link: null, lastTenant: null }), s);
+  const list = await switchTo(s, { environment: "dev" });
+  assert.equal(list.ok, true, JSON.stringify(list));
+  assert.deepEqual(list.workspaces.map((w) => [w.tenant, w.environment]), [["walk-guide-hud", "dev"], ["ada", "dev"]]);
+  const moved = await switchTo(s, { tenant: "walk-guide-hud", environment: "dev" });
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.equal(moved.tenant, "walk-guide-hud");
+  assert.equal(moved.environment, "dev");
+  assert.equal(getCredentials(s).tenant, "walk-guide-hud");
+  assert.equal(core.calls.filter((c) => c.method === "workspaceKey").length, 1);
+  assert.equal(dev.deviceStarts, 0, "a connector asked for its own environment opened a request at another one");
+  assert.equal(remoteOf("g1"), null);
+  clearSession(s);
+});
+
+test("the DEV connector asked for environment \"prod\": refused by name, never a DEV workspace instead", async () => {
+  // The link goes from production to dev only. A DEV workspace that happens to carry the name asked for is not the
+  // PROD one the caller named.
+  const core = ownCore({ workspaces: [{ tenant: "jaisos", name: "Jaisos on dev" }] });
+  const dev = devConnector();
+  const s = sid();
+  await seedGrantSession(req("atg_d3", { env: "dev", link: null, lastTenant: null }), s);
+  for (const args of [{ environment: "prod" }, { tenant: "jaisos", environment: "prod" }, { tenant: "jaisos", environment: "prod", confirm_prod: true }]) {
+    const r = await switchTo(s, args);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.code, "OTHER_ENVIRONMENT");
+    assert.match(r.message, /DEV/);
+    assert.match(r.message, /PROD/);
+    assert.match(r.message, /Nothing changed/);
+  }
+  assert.equal(core.calls.filter((c) => c.method === "workspaceKey").length, 0, "a workspace was entered although the environment asked for is not this connector's");
+  assert.equal(getCredentials(s).tenant, null);
+  assert.equal(dev.deviceStarts, 0);
+  clearSession(s);
+});
+
 test("the DEV link carries the app the person signed in through, so DEV's spend names it", async () => {
   const core = prodCore();
   const dev = devConnector();

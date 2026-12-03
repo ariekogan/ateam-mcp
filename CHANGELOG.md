@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.133 — 2026-12-03
+
+### The DEV connector switches in its own environment
+
+On a personal sign-in, the DEV connector refused `ateam_switch_workspace` with `environment: "dev"` ("This connector does not reach DEV workspaces"): it sent its own environment down the DEV-link path, which exists only on the production connector. The list tags every workspace with its environment, so an agent hands the tag back; refused, it went to the production connector, which asked the person for a DEV approval they never needed. Now `environment: "dev"` on the DEV connector is an ordinary switch, and `environment: "prod"` there is refused by name (`OTHER_ENVIRONMENT`) instead of switching into a DEV workspace of that name. The production connector is unchanged.
+
 ## 0.4.127 — 2026-11-10
 
 ### Spend by app: the DEV link carries the app the person signed in through (#97)
