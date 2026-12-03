@@ -392,7 +392,10 @@ test("the DEV connector asked for environment \"dev\": its own environment, an o
 test("the DEV connector asked for environment \"prod\": refused by name, never a DEV workspace instead", async () => {
   // The link goes from production to dev only. A DEV workspace that happens to carry the name asked for is not the
   // PROD one the caller named.
-  const core = ownCore({ workspaces: [{ tenant: "jaisos", name: "Jaisos on dev" }] });
+  // Two workspaces, so a new session starts on none (grantSession.js startingWorkspace enters a person's ONLY workspace
+  // by itself): whatever is entered here, the switch entered it. With one, this test passed only when an earlier test
+  // had left a "start already tried" note for the same grant.
+  const core = ownCore({ workspaces: [{ tenant: "jaisos", name: "Jaisos on dev" }, { tenant: "ada", name: "Ada" }] });
   const dev = devConnector();
   const s = sid();
   await seedGrantSession(req("atg_d3", { env: "dev", link: null, lastTenant: null }), s);
