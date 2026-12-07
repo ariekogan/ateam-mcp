@@ -1144,7 +1144,8 @@ export function _widgetProtocolProblems(html) {
       add('posts to the parent without source:"adas-plugin" — the host drops every message that lacks it, so nothing reaches the app and the call never settles (it is "source", not "type"). Send { source:"adas-plugin", message:{ action:"mcp-call", payload:{ requestId, connectorId, tool, args } } }.');
     }
 
-    const head = _withoutPayload(obj);
+    // Comments are not sent: a commented-out `type: "focus-plugin"` must not make the live, unknown type pass.
+    const head = _withoutPayload(obj).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[\s,{])\/\/[^\n]*/g, "$1");
     const sendsKnown = _HOST_SEND_ACTIONS.some((a) => _keyIs("action", a).test(head)) ||
       _HOST_SEND_TYPES.some((t) => _keyIs("type", t).test(head));
     if (/type\s*:\s*["']tool\.call["']/.test(head)) {

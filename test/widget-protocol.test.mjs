@@ -326,6 +326,11 @@ for (const t of ["open-tenant-admin", "focus-plugin", "open-side-chat"]) {
     typo.length === 1 && ["open-tenant-admin", "focus-plugin", "open-side-chat", "send-message"].every((t) => typo[0].includes(`"${t}"`)));
 }
 
+check("a commented-out known type does not hide the live unknown one",
+  _widgetProtocolProblems(WRAP(`window.parent.postMessage({source:"adas-plugin", message:{type:"open-side-chatty", /* type:"focus-plugin" */ payload:{}}}, "*")`)).some((p) => p.includes('type:"open-side-chatty"')));
+check("  the same with a line comment",
+  _widgetProtocolProblems(WRAP(`window.parent.postMessage({source:"adas-plugin", message:{\n type:"open-side-chatty", // type:"focus-plugin"\n payload:{}}}, "*")`)).some((p) => p.includes('type:"open-side-chatty"')));
+
 console.log("send-message (a widget puts text in the chat box)");
 // A real case (VC-AI "Ask AICO", 2026-11-06): the host takes this message on the web
 // and the phone, and it was reported as ignored, which would have sent an agent
