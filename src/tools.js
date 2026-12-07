@@ -1156,7 +1156,7 @@ export function _widgetProtocolProblems(html) {
   // message that signs itself as the ADAS plugin channel, or that goes to the
   // PARENT window, is the protocol.
   for (const { obj, toParent } of _postMessageObjects(html)) {
-    const signed = /source\s*:\s*["']adas-plugin["']/.test(obj);
+    const signed = /source\s*:\s*["']adas-plugin["']/.test(_withoutComments(obj));
     if (!signed && !toParent) continue;
 
     if (!signed) {
