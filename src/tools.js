@@ -1125,6 +1125,25 @@ function _withoutPayload(obj) {
   return out + obj.slice(last);
 }
 
+// The source with its JS comments blanked, strings and template literals kept as they are ("a // b" in a string is text, not a comment).
+function _withoutComments(src) {
+  let out = "", i = 0, quote = null;
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (quote) {
+      out += c;
+      if (c === "\\") { out += n ?? ""; i += 2; continue; }
+      if (c === quote) quote = null;
+      i++; continue;
+    }
+    if (c === '"' || c === "'" || c === "`") { quote = c; out += c; i++; continue; }
+    if (c === "/" && n === "/") { while (i < src.length && src[i] !== "\n") i++; out += " "; continue; }
+    if (c === "/" && n === "*") { const end = src.indexOf("*/", i + 2); i = end === -1 ? src.length : end + 2; out += " "; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+
 export function _widgetProtocolProblems(html) {
   if (typeof html !== "string" || !html.includes("postMessage")) return [];
 
@@ -1145,7 +1164,7 @@ export function _widgetProtocolProblems(html) {
     }
 
     // Comments are not sent: a commented-out `type: "focus-plugin"` must not make the live, unknown type pass.
-    const head = _withoutPayload(obj).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[\s,{])\/\/[^\n]*/g, "$1");
+    const head = _withoutComments(_withoutPayload(obj));
     const sendsKnown = _HOST_SEND_ACTIONS.some((a) => _keyIs("action", a).test(head)) ||
       _HOST_SEND_TYPES.some((t) => _keyIs("type", t).test(head));
     if (/type\s*:\s*["']tool\.call["']/.test(head)) {
