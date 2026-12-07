@@ -1084,13 +1084,13 @@ function _postMessageObjects(html) {
 // What the hosts act on when a plugin sends it. Core
 // packages/widget-surface/src/attachHostBridge.js KNOWN_ACTIONS / KNOWN_TYPES
 // (select-actor, mcp-call | plugin.command.result, plugin.event, open-job,
-// send-message); the phone's usePluginBridge.ts also honours action "close"
+// send-message, focus-plugin, open-side-chat, open-tenant-admin); the phone's usePluginBridge.ts also honours action "close"
 // (the web host has no such action: it is accepted here, since sending it harms
 // nothing). send-message puts the payload's text in the chat box, on the web
 // (attachHostBridge MSG_SEND_MESSAGE -> suggestToComposer) and on the phone
 // (adas-mobile-sdk packages/ui/src/plugin/widgetSendMessage.ts).
 const _HOST_SEND_ACTIONS = ["mcp-call", "select-actor", "close"];
-const _HOST_SEND_TYPES = ["plugin.command.result", "plugin.event", "open-job", "send-message"];
+const _HOST_SEND_TYPES = ["plugin.command.result", "plugin.event", "open-job", "send-message", "focus-plugin", "open-side-chat", "open-tenant-admin"];
 const _keyIs = (key, value) => new RegExp(`\\b${key}\\s*:\\s*["']${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
 
 // The inline `payload: { ... }` literal of a message object, or null when there

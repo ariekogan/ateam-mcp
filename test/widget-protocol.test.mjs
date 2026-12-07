@@ -315,6 +315,11 @@ check("  also when the call is the type:\"mcp-call\" near-miss",
   _widgetProtocolProblems(WRAP(`window.parent.postMessage({source:"adas-plugin",message:{type:"mcp-call",payload:{correlationId:cid,connectorId:"c",tool:t}}},"*")`))
     .some((p) => p.includes(REQUEST_ID_FLAG)));
 
+console.log("open-tenant-admin / focus-plugin / open-side-chat (a widget asks the host for a page)");
+for (const t of ["open-tenant-admin", "focus-plugin", "open-side-chat"]) {
+  check(`${t} is a message the host acts on`, _widgetProtocolProblems(WRAP(`window.parent.postMessage({ source: "adas-plugin", message: { type: "${t}", payload: {} } }, "*");`)).length === 0);
+}
+
 console.log("send-message (a widget puts text in the chat box)");
 // A real case (VC-AI "Ask AICO", 2026-11-06): the host takes this message on the web
 // and the phone, and it was reported as ignored, which would have sent an agent
