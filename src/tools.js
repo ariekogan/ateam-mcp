@@ -1084,13 +1084,13 @@ function _postMessageObjects(html) {
 // What the hosts act on when a plugin sends it. Core
 // packages/widget-surface/src/attachHostBridge.js KNOWN_ACTIONS / KNOWN_TYPES
 // (select-actor, mcp-call | plugin.command.result, plugin.event, open-job,
-// send-message); the phone's usePluginBridge.ts also honours action "close"
+// send-message, focus-plugin, open-side-chat, open-tenant-admin); the phone's usePluginBridge.ts also honours action "close"
 // (the web host has no such action: it is accepted here, since sending it harms
 // nothing). send-message puts the payload's text in the chat box, on the web
 // (attachHostBridge MSG_SEND_MESSAGE -> suggestToComposer) and on the phone
 // (adas-mobile-sdk packages/ui/src/plugin/widgetSendMessage.ts).
 const _HOST_SEND_ACTIONS = ["mcp-call", "select-actor", "close"];
-const _HOST_SEND_TYPES = ["plugin.command.result", "plugin.event", "open-job", "send-message"];
+const _HOST_SEND_TYPES = ["plugin.command.result", "plugin.event", "open-job", "send-message", "focus-plugin", "open-side-chat", "open-tenant-admin"];
 const _keyIs = (key, value) => new RegExp(`\\b${key}\\s*:\\s*["']${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
 
 // The inline `payload: { ... }` literal of a message object, or null when there
@@ -1125,6 +1125,25 @@ function _withoutPayload(obj) {
   return out + obj.slice(last);
 }
 
+// The source with its JS comments blanked, strings and template literals kept as they are ("a // b" in a string is text, not a comment).
+function _withoutComments(src) {
+  let out = "", i = 0, quote = null;
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (quote) {
+      out += c;
+      if (c === "\\") { out += n ?? ""; i += 2; continue; }
+      if (c === quote) quote = null;
+      i++; continue;
+    }
+    if (c === '"' || c === "'" || c === "`") { quote = c; out += c; i++; continue; }
+    if (c === "/" && n === "/") { while (i < src.length && src[i] !== "\n") i++; out += " "; continue; }
+    if (c === "/" && n === "*") { const end = src.indexOf("*/", i + 2); i = end === -1 ? src.length : end + 2; out += " "; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+
 export function _widgetProtocolProblems(html) {
   if (typeof html !== "string" || !html.includes("postMessage")) return [];
 
@@ -1137,14 +1156,15 @@ export function _widgetProtocolProblems(html) {
   // message that signs itself as the ADAS plugin channel, or that goes to the
   // PARENT window, is the protocol.
   for (const { obj, toParent } of _postMessageObjects(html)) {
-    const signed = /source\s*:\s*["']adas-plugin["']/.test(obj);
+    const signed = /source\s*:\s*["']adas-plugin["']/.test(_withoutComments(obj));
     if (!signed && !toParent) continue;
 
     if (!signed) {
       add('posts to the parent without source:"adas-plugin" — the host drops every message that lacks it, so nothing reaches the app and the call never settles (it is "source", not "type"). Send { source:"adas-plugin", message:{ action:"mcp-call", payload:{ requestId, connectorId, tool, args } } }.');
     }
 
-    const head = _withoutPayload(obj);
+    // Comments are not sent: a commented-out `type: "focus-plugin"` must not make the live, unknown type pass.
+    const head = _withoutComments(_withoutPayload(obj));
     const sendsKnown = _HOST_SEND_ACTIONS.some((a) => _keyIs("action", a).test(head)) ||
       _HOST_SEND_TYPES.some((t) => _keyIs("type", t).test(head));
     if (/type\s*:\s*["']tool\.call["']/.test(head)) {
@@ -1159,7 +1179,7 @@ export function _widgetProtocolProblems(html) {
         const act = /\baction\s*:\s*["']([^"']+)["']/.exec(head);
         const typ = /\btype\s*:\s*["']([^"']+)["']/.exec(head);
         const what = act ? `action:"${act[1]}"` : typ ? `type:"${typ[1]}"` : "no message.action and no message.type";
-        add(`sends ${what} — not a message the host acts on, so it is ignored (silent timeout, no error). The host acts on message.action "mcp-call" | "select-actor" | "close" (phone only), and message.type "plugin.command.result" | "plugin.event" | "open-job" | "send-message". A tool call is message:{action:"mcp-call",payload:{requestId,connectorId,tool,args}} — action "mcp-call" with a hyphen.`);
+        add(`sends ${what} — not a message the host acts on, so it is ignored (silent timeout, no error). The host acts on message.action "mcp-call" | "select-actor" | "close" (phone only), and message.type ${_HOST_SEND_TYPES.map((t) => `"${t}"`).join(" | ")}. A tool call is message:{action:"mcp-call",payload:{requestId,connectorId,tool,args}} — action "mcp-call" with a hyphen.`);
       }
     }
 

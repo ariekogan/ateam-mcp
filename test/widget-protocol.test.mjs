@@ -315,6 +315,28 @@ check("  also when the call is the type:\"mcp-call\" near-miss",
   _widgetProtocolProblems(WRAP(`window.parent.postMessage({source:"adas-plugin",message:{type:"mcp-call",payload:{correlationId:cid,connectorId:"c",tool:t}}},"*")`))
     .some((p) => p.includes(REQUEST_ID_FLAG)));
 
+console.log("open-tenant-admin / focus-plugin / open-side-chat (a widget asks the host for a page)");
+for (const t of ["open-tenant-admin", "focus-plugin", "open-side-chat"]) {
+  check(`${t} is a message the host acts on`, _widgetProtocolProblems(WRAP(`window.parent.postMessage({ source: "adas-plugin", message: { type: "${t}", payload: {} } }, "*");`)).length === 0);
+}
+
+{
+  const typo = _widgetProtocolProblems(WRAP(`window.parent.postMessage({ source: "adas-plugin", message: { type: "open-side-chatty", payload: {} } }, "*");`));
+  check("an unknown type's repair text lists every type the host acts on",
+    typo.length === 1 && ["open-tenant-admin", "focus-plugin", "open-side-chat", "send-message"].every((t) => typo[0].includes(`"${t}"`)));
+}
+
+check("a commented-out known type does not hide the live unknown one",
+  _widgetProtocolProblems(WRAP(`window.parent.postMessage({source:"adas-plugin", message:{type:"open-side-chatty", /* type:"focus-plugin" */ payload:{}}}, "*")`)).some((p) => p.includes('type:"open-side-chatty"')));
+check("  the same with a line comment",
+  _widgetProtocolProblems(WRAP(`window.parent.postMessage({source:"adas-plugin", message:{\n type:"open-side-chatty", // type:"focus-plugin"\n payload:{}}}, "*")`)).some((p) => p.includes('type:"open-side-chatty"')));
+
+check("a // or /* inside a string before a known type is text, not a comment",
+  _widgetProtocolProblems(WRAP(`window.parent.postMessage({source:"adas-plugin", message:{note:"shortcut // focus /* this */ panel", type:"focus-plugin", payload:{}}}, "*")`)).length === 0);
+
+check("a commented-out source is not a signed message",
+  _widgetProtocolProblems(WRAP(`window.parent.postMessage({ /* source:"adas-plugin", */ message:{ type:"open-side-chat", payload:{} } }, "*")`)).some((p) => p.includes('without source:"adas-plugin"')));
+
 console.log("send-message (a widget puts text in the chat box)");
 // A real case (VC-AI "Ask AICO", 2026-11-06): the host takes this message on the web
 // and the phone, and it was reported as ignored, which would have sent an agent
