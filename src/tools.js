@@ -1159,7 +1159,7 @@ export function _widgetProtocolProblems(html) {
         const act = /\baction\s*:\s*["']([^"']+)["']/.exec(head);
         const typ = /\btype\s*:\s*["']([^"']+)["']/.exec(head);
         const what = act ? `action:"${act[1]}"` : typ ? `type:"${typ[1]}"` : "no message.action and no message.type";
-        add(`sends ${what} — not a message the host acts on, so it is ignored (silent timeout, no error). The host acts on message.action "mcp-call" | "select-actor" | "close" (phone only), and message.type "plugin.command.result" | "plugin.event" | "open-job" | "send-message". A tool call is message:{action:"mcp-call",payload:{requestId,connectorId,tool,args}} — action "mcp-call" with a hyphen.`);
+        add(`sends ${what} — not a message the host acts on, so it is ignored (silent timeout, no error). The host acts on message.action "mcp-call" | "select-actor" | "close" (phone only), and message.type ${_HOST_SEND_TYPES.map((t) => `"${t}"`).join(" | ")}. A tool call is message:{action:"mcp-call",payload:{requestId,connectorId,tool,args}} — action "mcp-call" with a hyphen.`);
       }
     }
 

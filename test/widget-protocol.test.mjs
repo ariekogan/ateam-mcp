@@ -320,6 +320,12 @@ for (const t of ["open-tenant-admin", "focus-plugin", "open-side-chat"]) {
   check(`${t} is a message the host acts on`, _widgetProtocolProblems(WRAP(`window.parent.postMessage({ source: "adas-plugin", message: { type: "${t}", payload: {} } }, "*");`)).length === 0);
 }
 
+{
+  const typo = _widgetProtocolProblems(WRAP(`window.parent.postMessage({ source: "adas-plugin", message: { type: "open-side-chatty", payload: {} } }, "*");`));
+  check("an unknown type's repair text lists every type the host acts on",
+    typo.length === 1 && ["open-tenant-admin", "focus-plugin", "open-side-chat", "send-message"].every((t) => typo[0].includes(`"${t}"`)));
+}
+
 console.log("send-message (a widget puts text in the chat box)");
 // A real case (VC-AI "Ask AICO", 2026-11-06): the host takes this message on the web
 // and the phone, and it was reported as ignored, which would have sent an agent
