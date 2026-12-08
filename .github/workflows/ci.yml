@@ -28,9 +28,11 @@ on:
 permissions:
   contents: read
 
+# A card branch (ateam/**) never shares a group: GitHub compares group names without case, so ateam/FixIt and ateam/fixit
+# (two cards) would cancel each other. Each card run has its own group (its run id) and nothing cancels it.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ startsWith(github.ref, 'refs/heads/ateam/') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/ateam/') }}
 
 jobs:
   test:
