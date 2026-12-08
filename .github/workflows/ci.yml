@@ -19,7 +19,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # ateam/**: a Dev Studio card's own branch; the coder reads these checks with dev.checks (Core coder sprint W6).
+    branches: [main, "ateam/**"]
   workflow_dispatch:
 
 concurrency:
