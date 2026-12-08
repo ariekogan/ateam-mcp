@@ -23,6 +23,11 @@ on:
     branches: [main, "ateam/**"]
   workflow_dispatch:
 
+# Every job reads only. A Dev Studio card's branch (ateam/**) holds code an agent wrote, so the token GitHub gives the job,
+# which a checkout keeps in .git/config, may write nothing. No secret is used in this workflow.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
