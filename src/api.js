@@ -1392,6 +1392,19 @@ function solutionOrSkillMissing(body) {
   return SOLUTION_OR_SKILL_MISSING_RX.test(said);
 }
 
+// THE ONE READING OF A GITHUB ANSWER'S CODE (one coder, step B). The Builder's status route answers 428
+// GITHUB_NOT_CONNECTED (the solution is not kept in GitHub), 409 GITHUB_DISCONNECTED (kept in GitHub, its GitHub is not
+// connected now) or 503 GITHUB_STATUS_UNKNOWN (Core could not tell). An older answer carries only the words
+// "github_not_connected". A GitHub code in the body wins over those words, so a disconnected answer never reads as "not kept".
+const GITHUB_CODES = new Set(["GITHUB_NOT_CONNECTED", "GITHUB_DISCONNECTED", "GITHUB_STATUS_UNKNOWN"]);
+export function githubCodeOf(text) {
+  const s = typeof text === "string" ? text : "";
+  let code;
+  try { code = JSON.parse(s)?.code; } catch { code = undefined; }
+  if (typeof code === "string" && GITHUB_CODES.has(code.toUpperCase())) return code.toUpperCase();
+  return /github_not_connected/i.test(s) ? "GITHUB_NOT_CONNECTED" : null;
+}
+
 /**
  * Format an API error into a user-friendly message with actionable hints.
  *
@@ -1554,7 +1567,23 @@ export function formatError(method, path, status, body, baseUrl, { read = method
   // "github_not_connected" code + a generic 409 hint tells them nothing — so
   // guide them explicitly to the one-time connect step and note the repo-less
   // escape hatch for definition edits.
-  if (/github_not_connected/i.test(bodyStr)) {
+  const githubCode = githubCodeOf(bodyStr);
+  // Kept in GitHub but disconnected, or not known: the code in the first line, the Builder's own words, and no generic
+  // status hint (a 409's "already exists" and a 503's outage guess would both point the reader the wrong way).
+  if (githubCode === "GITHUB_DISCONNECTED" || githubCode === "GITHUB_STATUS_UNKNOWN") {
+    let said = "";
+    try { said = String(JSON.parse(bodyStr)?.error || ""); } catch { said = ""; }
+    const disconnected = githubCode === "GITHUB_DISCONNECTED";
+    return [
+      `A-Team API error: ${method} ${path} — ${disconnected ? "this solution is kept in GitHub, but GitHub is not connected now" : "could not tell whether this solution is kept in GitHub"} (${githubCode}).`,
+      ...(said ? ["", said] : []),
+      "",
+      disconnected
+        ? "→ An owner reconnects it: Tenant Admin → GitHub → \"Connect GitHub\". Until then nothing ships; what is on dev stays."
+        : "Nothing was decided: ask again in a moment.",
+    ].join("\n");
+  }
+  if (githubCode === "GITHUB_NOT_CONNECTED") {
     return [
       // The code stays in the first line: a caller (the Builder chat: no GitHub means the solution is kept in the Builder's own store,
       // live as built, nothing to ship) reads the code, never this prose.
@@ -1807,6 +1836,10 @@ async function request(method, path, body, sessionId, opts = {}) {
         // case where the body matters more than the status. A caller that knows
         // how to read its own error shape should not have to scrape a message.
         e.body = text;
+        // The GitHub answer's code rides on the error too, so handleToolCall's structuredContent.code names it (a caller
+        // reads the code, never the prose): no GitHub (kept in the Builder's own store), disconnected, or unknown.
+        const githubCode = githubCodeOf(text);
+        if (githubCode) e.code = githubCode;
         throw e;
       }
 
