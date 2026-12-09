@@ -1568,11 +1568,12 @@ export function formatError(method, path, status, body, baseUrl, { read = method
   // guide them explicitly to the one-time connect step and note the repo-less
   // escape hatch for definition edits.
   const githubCode = githubCodeOf(bodyStr);
+  let githubBody = null;
+  if (githubCode) { try { githubBody = JSON.parse(bodyStr); } catch { githubBody = null; } }
   // Kept in GitHub but disconnected, or not known: the code in the first line, the Builder's own words, and no generic
   // status hint (a 409's "already exists" and a 503's outage guess would both point the reader the wrong way).
   if (githubCode === "GITHUB_DISCONNECTED" || githubCode === "GITHUB_STATUS_UNKNOWN") {
-    let said = "";
-    try { said = String(JSON.parse(bodyStr)?.error || ""); } catch { said = ""; }
+    const said = typeof githubBody?.error === "string" ? githubBody.error : "";
     const disconnected = githubCode === "GITHUB_DISCONNECTED";
     return [
       `A-Team API error: ${method} ${path} — ${disconnected ? "this solution is kept in GitHub, but GitHub is not connected now" : "could not tell whether this solution is kept in GitHub"} (${githubCode}).`,
@@ -1581,6 +1582,17 @@ export function formatError(method, path, status, body, baseUrl, { read = method
       disconnected
         ? "→ An owner reconnects it: Tenant Admin → GitHub → \"Connect GitHub\". Until then nothing ships; what is on dev stays."
         : "Nothing was decided: ask again in a moment.",
+    ].join("\n");
+  }
+  // The STATUS read's not-connected answer is about the solution, not the tenant: the Builder's status route answers 428
+  // GITHUB_NOT_CONNECTED only when Core says the solution is not kept in GitHub (disconnected and unknown have their own codes
+  // above). That is a true answer, not a wall: no connect guide, which would send the reader to the wrong admin step. Only that
+  // answer's own shape (428 and the code in the body): an older Builder's bare github_not_connected said nothing about the solution.
+  if (status === 428 && githubBody?.code === "GITHUB_NOT_CONNECTED" && /\/github\/status\/?(?:\?|$)/.test(String(path))) {
+    return [
+      `A-Team API error: ${method} ${path} — this solution is not kept in GitHub (GITHUB_NOT_CONNECTED).`,
+      "",
+      "It lives in the Builder's own store: each change is live as soon as it is built, and there is nothing to ship.",
     ].join("\n");
   }
   if (githubCode === "GITHUB_NOT_CONNECTED") {
