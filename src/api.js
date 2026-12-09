@@ -1556,7 +1556,9 @@ export function formatError(method, path, status, body, baseUrl, { read = method
   // escape hatch for definition edits.
   if (/github_not_connected/i.test(bodyStr)) {
     return [
-      `A-Team API error: ${method} ${path} — GitHub isn't connected for this tenant.`,
+      // The code stays in the first line: a caller (the Builder chat: no GitHub means the solution is kept in the Builder's own store,
+      // live as built, nothing to ship) reads the code, never this prose.
+      `A-Team API error: ${method} ${path} — GitHub isn't connected for this tenant (GITHUB_NOT_CONNECTED).`,
       "",
       "Versioned connector-code changes (edit, push, promote, deploy-from-repo) need a",
       "GitHub repo, and this tenant hasn't connected one yet.",
