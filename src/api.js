@@ -1392,17 +1392,27 @@ function solutionOrSkillMissing(body) {
   return SOLUTION_OR_SKILL_MISSING_RX.test(said);
 }
 
-// THE ONE READING OF A GITHUB ANSWER'S CODE (one coder, step B). The Builder's status route answers 428
-// GITHUB_NOT_CONNECTED (the solution is not kept in GitHub), 409 GITHUB_DISCONNECTED (kept in GitHub, its GitHub is not
-// connected now) or 503 GITHUB_STATUS_UNKNOWN (Core could not tell). An older answer carries only the words
-// "github_not_connected". A GitHub code in the body wins over those words, so a disconnected answer never reads as "not kept".
-const GITHUB_CODES = new Set(["GITHUB_NOT_CONNECTED", "GITHUB_DISCONNECTED", "GITHUB_STATUS_UNKNOWN"]);
-export function githubCodeOf(text) {
-  const s = typeof text === "string" ? text : "";
-  let code;
-  try { code = JSON.parse(s)?.code; } catch { code = undefined; }
-  if (typeof code === "string" && GITHUB_CODES.has(code.toUpperCase())) return code.toUpperCase();
-  return /github_not_connected/i.test(s) ? "GITHUB_NOT_CONNECTED" : null;
+// THE STATUS READ'S ANSWER ABOUT THE SOLUTION'S SOURCE (one coder, step B, 2026-12-09). Only the Builder's status route
+// (GET /deploy/solutions/:id/github/status) answers these, each with its own status and code:
+//   428 GITHUB_NOT_CONNECTED   Core says the solution is not kept in GitHub: it lives in the Builder's own store, live as built;
+//   409 GITHUB_DISCONNECTED    kept in GitHub, but the workspace's GitHub is not connected now;
+//   503 GITHUB_STATUS_UNKNOWN  Core could not tell.
+// Nothing else is read this way: a GitHub read or write that fails because GitHub is not connected (push, patch, promote ...) keeps
+// its connect guide and no code, so "not kept, nothing to ship" is never said about a push that did not happen (final review).
+const SOURCE_ANSWERS = {
+  GITHUB_NOT_CONNECTED: { status: 428, says: "this solution is not kept in GitHub", then: "It lives in the Builder's own store: each change is live as soon as it is built, and there is nothing to ship." },
+  GITHUB_DISCONNECTED: { status: 409, says: "this solution is kept in GitHub, but GitHub is not connected now", then: "→ An owner reconnects it: Tenant Admin → GitHub → \"Connect GitHub\". Until then nothing ships; what is on dev stays." },
+  GITHUB_STATUS_UNKNOWN: { status: 503, says: "could not tell whether this solution is kept in GitHub", then: "Nothing was decided: ask again in a moment." },
+};
+const STATUS_ROUTE = /^\/deploy\/solutions\/[^/?#]+\/github\/status\/?(?:\?.*)?$/;
+/** The status read's source answer: { code, said } for exactly the shapes above, else null. */
+export function sourceAnswerOf(method, path, status, text) {
+  if (String(method).toUpperCase() !== "GET" || !STATUS_ROUTE.test(String(path))) return null;
+  let body;
+  try { body = JSON.parse(typeof text === "string" ? text : ""); } catch { return null; }
+  const code = typeof body?.code === "string" ? body.code : null;
+  if (!code || !Object.hasOwn(SOURCE_ANSWERS, code) || SOURCE_ANSWERS[code].status !== status) return null;
+  return { code, said: typeof body.error === "string" ? body.error : "" };
 }
 
 /**
@@ -1567,39 +1577,22 @@ export function formatError(method, path, status, body, baseUrl, { read = method
   // "github_not_connected" code + a generic 409 hint tells them nothing — so
   // guide them explicitly to the one-time connect step and note the repo-less
   // escape hatch for definition edits.
-  const githubCode = githubCodeOf(bodyStr);
-  let githubBody = null;
-  if (githubCode) { try { githubBody = JSON.parse(bodyStr); } catch { githubBody = null; } }
-  // Kept in GitHub but disconnected, or not known: the code in the first line, the Builder's own words, and no generic
-  // status hint (a 409's "already exists" and a 503's outage guess would both point the reader the wrong way).
-  if (githubCode === "GITHUB_DISCONNECTED" || githubCode === "GITHUB_STATUS_UNKNOWN") {
-    const said = typeof githubBody?.error === "string" ? githubBody.error : "";
-    const disconnected = githubCode === "GITHUB_DISCONNECTED";
+  // The status read's answer about the solution (sourceAnswerOf): the code in the first line, what it means, and no generic
+  // status hint or connect guide (a 409's "already exists", a 503's outage guess or "connect GitHub" would each mislead).
+  const source = sourceAnswerOf(method, path, status, bodyStr);
+  if (source) {
+    const a = SOURCE_ANSWERS[source.code];
     return [
-      `A-Team API error: ${method} ${path} — ${disconnected ? "this solution is kept in GitHub, but GitHub is not connected now" : "could not tell whether this solution is kept in GitHub"} (${githubCode}).`,
-      ...(said ? ["", said] : []),
+      `A-Team API error: ${method} ${path} — ${a.says} (${source.code}).`,
+      ...(source.said && source.code !== "GITHUB_NOT_CONNECTED" ? ["", source.said] : []),
       "",
-      disconnected
-        ? "→ An owner reconnects it: Tenant Admin → GitHub → \"Connect GitHub\". Until then nothing ships; what is on dev stays."
-        : "Nothing was decided: ask again in a moment.",
+      a.then,
     ].join("\n");
   }
-  // The STATUS read's not-connected answer is about the solution, not the tenant: the Builder's status route answers 428
-  // GITHUB_NOT_CONNECTED only when Core says the solution is not kept in GitHub (disconnected and unknown have their own codes
-  // above). That is a true answer, not a wall: no connect guide, which would send the reader to the wrong admin step. Only that
-  // answer's own shape (428 and the code in the body): an older Builder's bare github_not_connected said nothing about the solution.
-  if (status === 428 && githubBody?.code === "GITHUB_NOT_CONNECTED" && /\/github\/status\/?(?:\?|$)/.test(String(path))) {
+
+  if (/github_not_connected/i.test(bodyStr)) {
     return [
-      `A-Team API error: ${method} ${path} — this solution is not kept in GitHub (GITHUB_NOT_CONNECTED).`,
-      "",
-      "It lives in the Builder's own store: each change is live as soon as it is built, and there is nothing to ship.",
-    ].join("\n");
-  }
-  if (githubCode === "GITHUB_NOT_CONNECTED") {
-    return [
-      // The code stays in the first line: a caller (the Builder chat: no GitHub means the solution is kept in the Builder's own store,
-      // live as built, nothing to ship) reads the code, never this prose.
-      `A-Team API error: ${method} ${path} — GitHub isn't connected for this tenant (GITHUB_NOT_CONNECTED).`,
+      `A-Team API error: ${method} ${path} — GitHub isn't connected for this tenant.`,
       "",
       "Versioned connector-code changes (edit, push, promote, deploy-from-repo) need a",
       "GitHub repo, and this tenant hasn't connected one yet.",
@@ -1848,10 +1841,10 @@ async function request(method, path, body, sessionId, opts = {}) {
         // case where the body matters more than the status. A caller that knows
         // how to read its own error shape should not have to scrape a message.
         e.body = text;
-        // The GitHub answer's code rides on the error too, so handleToolCall's structuredContent.code names it (a caller
-        // reads the code, never the prose): no GitHub (kept in the Builder's own store), disconnected, or unknown.
-        const githubCode = githubCodeOf(text);
-        if (githubCode) e.code = githubCode;
+        // The status read's answer about the solution's source rides on the error as its code, so handleToolCall's
+        // structuredContent.code names it (a caller reads the code, never the prose). Only that answer (sourceAnswerOf).
+        const source = sourceAnswerOf(method, path, res.status, text);
+        if (source) e.code = source.code;
         throw e;
       }
 
