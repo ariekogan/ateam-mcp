@@ -155,7 +155,7 @@ import { TEST_RUNS_AS_AT } from "./testRunsAs.js";
 import { connectSteps, switchSteps, NO_KEY_IN_CHAT, notInThisWorkspace, sessionOpening } from "./signInSteps.js";
 // The ONE list of tools that need no sign-in; every other tool is gated (handleToolCall).
 import { PUBLIC_TOOLS, NO_SIGN_IN_NEEDED } from "./publicTools.js";
-import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, personRefused, getWorkspaceId, setWorkspaceId, grantOfSession } from "./api.js";
+import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, personRefused, getWorkspaceId, setWorkspaceId, grantOfSession, sourceAnswerSays } from "./api.js";
 // Personal sign-in: the grant's workspaces come from Core; the key stays in this server (grantAuth.js).
 import { listGrantWorkspaces, chooseWorkspace, peekGrantWorkspace, actsAs, refusalText, refusalCode, forgetResolve } from "./grantAuth.js";
 import { workspaceLine, PROD_SWITCH_CONFIRM } from "./signInSteps.js";
@@ -9331,9 +9331,14 @@ export const handlers = {
         const { solutions } = await get("/deploy/solutions", sid);
         for (const sol of (solutions || [])) {
           let ghStatus = null;
+          let ghSource = null; // the status read's answer about the solution's source (api.js sourceAnswerOf), said as itself
           try {
             ghStatus = await get(apiPath`/deploy/solutions/${sol.id}/github/status`, sid);
-          } catch { /* no github config */ }
+          } catch (e) {
+            const says = sourceAnswerSays(e?.code);
+            if (says) ghSource = { source: e.code, says };
+            /* otherwise: no github config */
+          }
           results.push({
             tenant: t.id,
             solution: sol.id,
@@ -9343,7 +9348,7 @@ export const handlers = {
               lastCommit: ghStatus.lastCommit?.message?.slice(0, 60),
               lastPush: ghStatus.lastCommit?.date,
               branch: ghStatus.branch,
-            } : "not configured",
+            } : (ghSource || "not configured"),
           });
         }
       } catch (err) {

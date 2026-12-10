@@ -1405,6 +1405,10 @@ const SOURCE_ANSWERS = {
   GITHUB_STATUS_UNKNOWN: { status: 503, says: "could not tell whether this solution is kept in GitHub", then: "Nothing was decided: ask again in a moment." },
 };
 const STATUS_ROUTE = /^\/deploy\/solutions\/[^/?#]+\/github\/status\/?(?:\?.*)?$/;
+/** What a source code (a status read's e.code) means, in the words above; null for any other code. */
+export function sourceAnswerSays(code) {
+  return typeof code === "string" && Object.hasOwn(SOURCE_ANSWERS, code) ? SOURCE_ANSWERS[code].says : null;
+}
 /** The status read's source answer: { code, said } for exactly the shapes above, else null. */
 export function sourceAnswerOf(method, path, status, text) {
   if (String(method).toUpperCase() !== "GET" || !STATUS_ROUTE.test(String(path))) return null;

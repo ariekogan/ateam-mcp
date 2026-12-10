@@ -98,3 +98,28 @@ test("a push that fails because GitHub is not connected never carries a source c
   assert.doesNotMatch(r.content[0].text, /nothing to ship/);
   assert.match(r.content[0].text, /connect-github/);
 });
+
+test("ateam_status_all says each solution's source answer as itself, never \"not configured\" for a disconnected or unknown one", async (t) => {
+  // Final review (2026-12-10): the sweep swallowed every status error as "not configured", so a SysAdmin was told a solution kept
+  // in GitHub (its GitHub disconnected now) had no GitHub at all.
+  setSessionCredentials("sess-master", { tenant: "tenanta", masterKey: "made-up-master-key", apiUrl: "http://builder.test", explicit: true });
+  const byTenant = { t1: [428, NOT_KEPT], t2: [409, DISCONNECTED], t3: [503, UNKNOWN], t4: [500, { error: "boom" }] };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const path = new URL(String(url)).pathname;
+    const tenant = (init.headers?.["X-ADAS-TENANT"] ?? init.headers?.["x-adas-tenant"]) || null;
+    const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    if (path === "/deploy/tenants") return json(200, { tenants: Object.keys(byTenant).map((id) => ({ id })) });
+    if (path === "/deploy/solutions") return json(200, { ok: true, solutions: [{ id: `sol-${tenant}` }] });
+    if (path.endsWith("/github/status")) return json(...byTenant[tenant]);
+    return json(404, { error: "not_found" });
+  };
+  t.after(() => { globalThis.fetch = realFetch; });
+  const r = await runToolCall("sess-master", () => TOOLS.handleToolCall("ateam_status_all", {}, "sess-master"), { transport: "stdio" });
+  const out = JSON.parse(r.content[0].text);
+  const gh = Object.fromEntries((out.results || out.solutions || out).map((x) => [x.tenant, x.github]));
+  assert.deepEqual(gh.t1, { source: "GITHUB_NOT_CONNECTED", says: "this solution is not kept in GitHub" });
+  assert.deepEqual(gh.t2, { source: "GITHUB_DISCONNECTED", says: "this solution is kept in GitHub, but GitHub is not connected now" });
+  assert.deepEqual(gh.t3, { source: "GITHUB_STATUS_UNKNOWN", says: "could not tell whether this solution is kept in GitHub" });
+  assert.equal(gh.t4, "not configured", "any other failure reads as before");
+});
