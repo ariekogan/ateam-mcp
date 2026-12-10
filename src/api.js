@@ -1392,6 +1392,33 @@ function solutionOrSkillMissing(body) {
   return SOLUTION_OR_SKILL_MISSING_RX.test(said);
 }
 
+// THE STATUS READ'S ANSWER ABOUT THE SOLUTION'S SOURCE (one coder, step B, 2026-12-09). Only the Builder's status route
+// (GET /deploy/solutions/:id/github/status) answers these, each with its own status and code:
+//   428 GITHUB_NOT_CONNECTED   Core says the solution is not kept in GitHub: it lives in the Builder's own store, live as built;
+//   409 GITHUB_DISCONNECTED    kept in GitHub, but the workspace's GitHub is not connected now;
+//   503 GITHUB_STATUS_UNKNOWN  Core could not tell.
+// Nothing else is read this way: a GitHub read or write that fails because GitHub is not connected (push, patch, promote ...) keeps
+// its connect guide and no code, so "not kept, nothing to ship" is never said about a push that did not happen (final review).
+const SOURCE_ANSWERS = {
+  GITHUB_NOT_CONNECTED: { status: 428, says: "this solution is not kept in GitHub", then: "It lives in the Builder's own store: each change is live as soon as it is built, and there is nothing to ship." },
+  GITHUB_DISCONNECTED: { status: 409, says: "this solution is kept in GitHub, but GitHub is not connected now", then: "→ An owner reconnects it: Tenant Admin → GitHub → \"Connect GitHub\". Until then nothing ships; what is on dev stays." },
+  GITHUB_STATUS_UNKNOWN: { status: 503, says: "could not tell whether this solution is kept in GitHub", then: "Nothing was decided: ask again in a moment." },
+};
+const STATUS_ROUTE = /^\/deploy\/solutions\/[^/?#]+\/github\/status\/?(?:\?.*)?$/;
+/** What a source code (a status read's e.code) means, in the words above; null for any other code. */
+export function sourceAnswerSays(code) {
+  return typeof code === "string" && Object.hasOwn(SOURCE_ANSWERS, code) ? SOURCE_ANSWERS[code].says : null;
+}
+/** The status read's source answer: { code, said } for exactly the shapes above, else null. */
+export function sourceAnswerOf(method, path, status, text) {
+  if (String(method).toUpperCase() !== "GET" || !STATUS_ROUTE.test(String(path))) return null;
+  let body;
+  try { body = JSON.parse(typeof text === "string" ? text : ""); } catch { return null; }
+  const code = typeof body?.code === "string" ? body.code : null;
+  if (!code || !Object.hasOwn(SOURCE_ANSWERS, code) || SOURCE_ANSWERS[code].status !== status) return null;
+  return { code, said: typeof body.error === "string" ? body.error : "" };
+}
+
 /**
  * Format an API error into a user-friendly message with actionable hints.
  *
@@ -1554,6 +1581,19 @@ export function formatError(method, path, status, body, baseUrl, { read = method
   // "github_not_connected" code + a generic 409 hint tells them nothing — so
   // guide them explicitly to the one-time connect step and note the repo-less
   // escape hatch for definition edits.
+  // The status read's answer about the solution (sourceAnswerOf): the code in the first line, what it means, and no generic
+  // status hint or connect guide (a 409's "already exists", a 503's outage guess or "connect GitHub" would each mislead).
+  const source = sourceAnswerOf(method, path, status, bodyStr);
+  if (source) {
+    const a = SOURCE_ANSWERS[source.code];
+    return [
+      `A-Team API error: ${method} ${path} — ${a.says} (${source.code}).`,
+      ...(source.said && source.code !== "GITHUB_NOT_CONNECTED" ? ["", source.said] : []),
+      "",
+      a.then,
+    ].join("\n");
+  }
+
   if (/github_not_connected/i.test(bodyStr)) {
     return [
       `A-Team API error: ${method} ${path} — GitHub isn't connected for this tenant.`,
@@ -1805,6 +1845,10 @@ async function request(method, path, body, sessionId, opts = {}) {
         // case where the body matters more than the status. A caller that knows
         // how to read its own error shape should not have to scrape a message.
         e.body = text;
+        // The status read's answer about the solution's source rides on the error as its code, so handleToolCall's
+        // structuredContent.code names it (a caller reads the code, never the prose). Only that answer (sourceAnswerOf).
+        const source = sourceAnswerOf(method, path, res.status, text);
+        if (source) e.code = source.code;
         throw e;
       }
 
