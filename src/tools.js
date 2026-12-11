@@ -1671,12 +1671,14 @@ export const tools = [
       "Sign this session in to an A-Team workspace (tenant) with an API key — for a caller that holds the key OUTSIDE the chat: a local (stdio) ateam-mcp process reading it from a file, a platform proxy, a script, a self-hosted setup. A session must be signed in before any workspace operation. " +
       `${NO_SIGN_IN_NEEDED}\n\n` +
       `${NO_KEY_IN_CHAT}\n\n` +
-      "How a user signs in depends on how this server is connected (the hosted connector signs in in the browser, with no ateam_auth call): ateam_bootstrap's `session` field says which workspace this session is on and gives the steps that apply to it.\n\n" +
+      "How a user signs in depends on how this server is connected (the hosted connector signs in in the browser, with no ateam_auth call): ateam_bootstrap's `session` field gives the steps. Personal sign-in: `tenant` = ateam_switch_workspace.\n\n" +
       `${KEY_PICKS_ENVIRONMENT} ` +
       "An ADAS_API_KEY environment variable does NOT sign a session in: a key baked into a shared config could point work at the wrong workspace, so workspace tools refuse until the session signs in. For cross-tenant admin operations, use master_key instead of api_key.",
     inputSchema: {
       type: "object",
       properties: {
+        confirm_prod: { type: "boolean", description: "Personal sign-in only: same as ateam_switch_workspace's confirm_prod." },
+        environment: { type: "string", enum: ["prod", "dev"], description: "Personal sign-in only: same as ateam_switch_workspace's environment." },
         api_key: {
           type: "string",
           description: `An A-Team API key held outside the chat — never one a user typed or pasted into it. ${KEY_PICKS_ENVIRONMENT}`,
@@ -6327,9 +6329,15 @@ export const handlers = {
     };
   },
 
-  ateam_auth: async ({ api_key, master_key, tenant, url }, sessionId) => {
+  ateam_auth: async ({ api_key, master_key, tenant, url, confirm_prod, environment }, sessionId) => {
     // A personal sign-in session never takes a key: its workspaces come from the person's approval.
     if (grantOfSession(sessionId)) {
+      // A client that froze its tool list before ateam_switch_workspace existed (ChatGPT's developer-mode app keeps the
+      // list from when it was made) still has ateam_auth: choosing a workspace through it is the same call, so no
+      // refresh of the client is needed. A key is still never taken.
+      if (!api_key && !master_key) {
+        return handlers.ateam_switch_workspace({ tenant, confirm_prod, environment }, sessionId);
+      }
       return {
         ok: false,
         message: `This connection is signed in as the user themself, so it takes no key. ${switchSteps({ audience: "grant" })}\n\n${NO_KEY_IN_CHAT}`,
