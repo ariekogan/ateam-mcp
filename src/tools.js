@@ -2568,7 +2568,7 @@ export const tools = [
         kind: {
           type: "string",
           enum: ["failure", "surprise", "misleading_success", "platform_gap"],
-          description: "failure = it errored; surprise = it worked but not as documented; misleading_success = it REPORTED success while the intended effect did not happen; platform_gap = the platform could not do what the design needed and you built around it (tool = the capability or tool that fell short, error = what it could not do, workaround = what you built instead)",
+          description: "failure = it errored; surprise = it worked but not as documented; misleading_success = it REPORTED success while the intended effect did not happen; platform_gap = the platform could not do what the design needed and you built around it (tool = the capability or tool that fell short, error = what it could not do, workaround = what you built instead). Before a platform_gap, ask ateam_design_advisor about that need in the customer's words: if it names a capability, the platform has it and this is not a gap; if it names none, say so in error (\"the advisor named no capability for ...\")",
         },
         supersedes: {
           type: "string",
