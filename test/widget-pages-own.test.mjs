@@ -40,3 +40,11 @@ test("a widget whose page is not found is judged on the pages no widget owns", (
 test("open-side-chat is a message the host acts on", () => {
   assert.deepEqual(_widgetProtocolProblems(good), []);
 });
+
+test("a page no declared widget owns is still handed back to be judged", () => {
+  const m = _widgetPages([{ id: "mcp:lab-mcp:today" }], files);
+  assert.deepEqual(m.unowned.map((f) => f.path).sort(),
+    ["connectors/lab-mcp/ui-dist/findings/index.html", "connectors/lab-mcp/ui-dist/setup/index.html"]);
+  // When a widget without its own page takes them, they are not judged twice.
+  assert.deepEqual(_widgetPages([{ id: "mcp:lab-mcp:today" }, { id: "mcp:lab-mcp:gone" }], files).unowned, []);
+});

@@ -1272,7 +1272,11 @@ export function _widgetPages(widgets, files) {
     out.set(w?.id, mine);
   }
   const unowned = html.filter((f) => !owned.has(f));
-  for (const [id, mine] of out) if (!mine.length) out.set(id, unowned);
+  let taken = false;
+  for (const [id, mine] of out) if (!mine.length) { out.set(id, unowned); taken = true; }
+  // Pages no widget owns and no widget took are still judged: the caller reports them
+  // under the page's own folder (a connector often serves widgets ui_plugins[] does not declare).
+  out.unowned = taken ? [] : unowned;
   return out;
 }
 
@@ -1379,6 +1383,18 @@ async function verifyWidgetHealth(solution_id, sid) {
         const where = files.length === 1 ? files[0].path.replace(/^.*?(ui-dist\/)/, "$1") : "ui-dist/<widget>/index.html";
         p.fix_with = `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
       }
+    }
+    // A served page no declared widget owns: judged under its own folder's id, never a declared widget's.
+    for (const f of pages.unowned) {
+      const protoProblems = _widgetProtocolProblems(f?.content || "");
+      if (!protoProblems.length) continue;
+      const where = String(f.path).replace(/^.*?(ui-dist\/)/, "$1");
+      const folder = where.split("/")[1] || where;
+      plugins.push({
+        id: `mcp:${connectorId}:${folder}`, declared: false, discovered: liveById.has(`mcp:${connectorId}:${folder}`), render_ok: null,
+        problems: [`page ${where} (not a widget declared in ui_plugins[]): ${protoProblems.join("; ")}`],
+        fix_with: `Fix the page's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`,
+      });
     }
   }
   for (const p of plugins) delete p.render;
