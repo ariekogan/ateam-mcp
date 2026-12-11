@@ -1251,8 +1251,8 @@ export function _widgetProtocolProblems(html) {
 // opens (render.iframeUrl, flat or under render.iframe: "/ui/<path>" and "/<path>" both
 // mean ui-dist/<path>, as Core reads it), else the HTML under its own folder
 // ui-dist/<folder>/ (the folder is the last part of its id `mcp:<connector>:<folder>`).
-// A widget whose own page is not found is judged on the connector's pages that no
-// widget owns, so a page in an unusual place is still checked. Pure.
+// `.unowned`: the pages no widget owns, which the caller judges one by one, so a page
+// in an unusual place is still checked without blaming a widget for it. Pure.
 export function _widgetPages(widgets, files) {
   const html = (Array.isArray(files) ? files : []).filter((f) => /ui-dist\/.*\.html$/.test(f?.path || ""));
   const rel = (f) => String(f.path).replace(/^.*?ui-dist\//, "");
@@ -1271,12 +1271,9 @@ export function _widgetPages(widgets, files) {
     mine.forEach((f) => owned.add(f));
     out.set(w?.id, mine);
   }
-  const unowned = html.filter((f) => !owned.has(f));
-  let taken = false;
-  for (const [id, mine] of out) if (!mine.length) { out.set(id, unowned); taken = true; }
-  // Pages no widget owns and no widget took are still judged: the caller reports them
-  // under the page's own folder (a connector often serves widgets ui_plugins[] does not declare).
-  out.unowned = taken ? [] : unowned;
+  // Pages no declared widget owns are still judged, each as itself (a connector often serves
+  // widgets ui_plugins[] does not declare); never pinned on a widget.
+  out.unowned = html.filter((f) => !owned.has(f));
   return out;
 }
 
@@ -1384,15 +1381,14 @@ async function verifyWidgetHealth(solution_id, sid) {
         p.fix_with = `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
       }
     }
-    // A served page no declared widget owns: judged under its own folder's id, never a declared widget's.
+    // A served page no declared widget owns: reported as that page (its path is unique), never on a widget.
     for (const f of pages.unowned) {
       const protoProblems = _widgetProtocolProblems(f?.content || "");
       if (!protoProblems.length) continue;
       const where = String(f.path).replace(/^.*?(ui-dist\/)/, "$1");
-      const folder = where.split("/")[1] || where;
       plugins.push({
-        id: `mcp:${connectorId}:${folder}`, declared: false, discovered: liveById.has(`mcp:${connectorId}:${folder}`), render_ok: null,
-        problems: [`page ${where} (not a widget declared in ui_plugins[]): ${protoProblems.join("; ")}`],
+        id: `connectors/${connectorId}/${where}`, page_only: true,
+        problems: [`a page of connector ${connectorId} no widget in ui_plugins[] opens: ${protoProblems.join("; ")}`],
         fix_with: `Fix the page's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`,
       });
     }

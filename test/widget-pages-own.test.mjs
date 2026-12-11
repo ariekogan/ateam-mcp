@@ -29,22 +29,21 @@ test("the render block's page wins over the folder", () => {
   assert.deepEqual(_widgetPages(nested, files).get("mcp:lab-mcp:x").map((f) => f.path), ["connectors/lab-mcp/ui-dist/setup/index.html"]);
 });
 
-test("a widget whose page is not found is judged on the pages no widget owns", () => {
-  const w = [{ id: "mcp:lab-mcp:today" }, { id: "mcp:lab-mcp:elsewhere" }];
+test("a widget whose page is not found is not blamed for other pages", () => {
+  const w = [{ id: "mcp:lab-mcp:today" }, { id: "mcp:lab-mcp:rn", render: { reactNative: { component: "X" } } },
+    { id: "mcp:lab-mcp:ext", render: { iframeUrl: "https://example.com/p.html" } }];
   const m = _widgetPages(w, files);
   assert.deepEqual(m.get("mcp:lab-mcp:today").map((f) => f.path), ["connectors/lab-mcp/ui-dist/today/index.html"]);
-  assert.deepEqual(m.get("mcp:lab-mcp:elsewhere").map((f) => f.path).sort(),
-    ["connectors/lab-mcp/ui-dist/findings/index.html", "connectors/lab-mcp/ui-dist/setup/index.html"]);
-});
+  assert.deepEqual(m.get("mcp:lab-mcp:rn"), []);
+  assert.deepEqual(m.get("mcp:lab-mcp:ext"), []);
+})
 
 test("open-side-chat is a message the host acts on", () => {
   assert.deepEqual(_widgetProtocolProblems(good), []);
 });
 
 test("a page no declared widget owns is still handed back to be judged", () => {
-  const m = _widgetPages([{ id: "mcp:lab-mcp:today" }], files);
+  const m = _widgetPages([{ id: "mcp:lab-mcp:today" }, { id: "mcp:lab-mcp:gone" }], files);
   assert.deepEqual(m.unowned.map((f) => f.path).sort(),
     ["connectors/lab-mcp/ui-dist/findings/index.html", "connectors/lab-mcp/ui-dist/setup/index.html"]);
-  // When a widget without its own page takes them, they are not judged twice.
-  assert.deepEqual(_widgetPages([{ id: "mcp:lab-mcp:today" }, { id: "mcp:lab-mcp:gone" }], files).unowned, []);
 });
