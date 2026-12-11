@@ -48,7 +48,13 @@ export function createServer(sessionId = "stdio", { transport = null } = {}) {
     // the package shipped 0.4.x — so the MCP handshake advertised a version that
     // had been wrong for dozens of releases, and "which build am I talking to?"
     // could not be answered from the protocol at all.
-    { name: "ateam-mcp", version: MCP_VERSION },
+    {
+      name: "ateam-mcp",
+      version: MCP_VERSION,
+      title: "A-Team",
+      // The A-Team logo, the same file the registry listing (server.json) uses. Clients that show a server icon read it here.
+      icons: [{ src: "https://raw.githubusercontent.com/ariekogan/ateam-mcp/main/assets/icon.png", mimeType: "image/png", sizes: ["256x256"] }],
+    },
     {
       capabilities: { tools: { listChanged: true } },
       instructions: serverInstructions(sessionId, transport),
