@@ -1246,6 +1246,54 @@ export function _widgetProtocolProblems(html) {
 }
 
 
+// WHICH SERVED PAGE IS WHOSE: for the widgets of ONE connector, the HTML files of its
+// source that are each widget's own page. A widget's page is the file its render block
+// opens (render.iframeUrl, flat or under render.iframe: "/ui/<path>", "/<path>" and the
+// address Core serves, "/mcp-ui/<connector>/<path>?<signature>", all mean ui-dist/<path>;
+// an outside address, another connector's page, or a name with no file here
+// owns no page), a phone-only widget (React Native render, no iframeUrl) owns none, and
+// only a widget with no page named the HTML under its own folder ui-dist/<folder>/
+// (the folder is the last part of its id `mcp:<connector>:<folder>`).
+// `.unowned`: the pages no widget owns, which the caller judges one by one, so a page
+// in an unusual place is still checked without blaming a widget for it. Pure.
+export function _widgetPages(widgets, files) {
+  const html = (Array.isArray(files) ? files : []).filter((f) => /ui-dist\/.*\.html$/.test(f?.path || ""));
+  const rel = (f) => String(f.path).replace(/^.*?ui-dist\//, "");
+  const out = new Map();
+  const owned = new Set();
+  for (const w of Array.isArray(widgets) ? widgets : []) {
+    const r = w?.render || {};
+    const url = typeof r.iframeUrl === "string" ? r.iframeUrl : typeof r.iframe?.iframeUrl === "string" ? r.iframe.iframeUrl : null;
+    let mine = [];
+    if (url) {
+      // A page it names is the only page it opens: an outside address, or a name with no file here, owns none.
+      if (!/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url)) {
+        let at = url.split(/[?#]/)[0];
+        // Core serves a connector's page as /mcp-ui/<connector>/<path>(?signature); a page of ANOTHER connector is not here.
+        const served = at.match(/^\/mcp-ui\/([^/]+)\/(.*)$/);
+        if (served) at = served[1] === String(w?.id || "").split(":")[1] ? served[2] : null;
+        if (at != null) {
+          at = at.replace(/^\/(?:ui\/)?/, "").replace(/^\.\//, "");
+          mine = html.filter((f) => rel(f) === at);
+        }
+      }
+    } else if (r.mode === "react-native" || (r.reactNative?.component && r.mode !== "iframe")) {
+      // A phone-only widget opens no served page: it owns none, and an old page left in
+      // its folder is judged as an unowned page, never pinned on it.
+      mine = [];
+    } else {
+      const folder = String(w?.id || "").split(":")[2];
+      if (folder) mine = html.filter((f) => rel(f).startsWith(`${folder}/`));
+    }
+    mine.forEach((f) => owned.add(f));
+    out.set(w?.id, mine);
+  }
+  // Pages no declared widget owns are still judged, each as itself (a connector often serves
+  // widgets ui_plugins[] does not declare); never pinned on a widget.
+  out.unowned = html.filter((f) => !owned.has(f));
+  return out;
+}
+
 async function verifyWidgetHealth(solution_id, sid) {
   // 1. Declared plugins — solution.ui_plugins[]
   let declared = [];
@@ -1276,27 +1324,19 @@ async function verifyWidgetHealth(solution_id, sid) {
   if (declared.length === 0 && live.length === 0) return null;
 
   // Nothing declared but connectors SERVE widgets → verify the live
-  // (connector-bundled) set instead of falsely reporting "no widgets".
-  if (declared.length === 0) {
-    const plugins = live.map((p) => {
+  // (connector-bundled) set instead of falsely reporting "no widgets", and run
+  // the same protocol check on its pages below.
+  const bundled = declared.length === 0;
+  const plugins = bundled
+    ? live.map((p) => {
       const render_ok = _widgetHasRender(p?.render);
       return {
-        id: p?.id || "(missing)", discovered: true, render_ok, source: "connector-bundled",
+        id: p?.id || "(missing)", discovered: true, render_ok, source: "connector-bundled", render: p?.render || null,
         problems: render_ok ? [] : ["no usable render block — need render.mode + iframeUrl (iframe) or reactNative.component (RN)"],
       };
-    });
-    const unhealthy = plugins.filter((p) => p.problems.length);
-    return {
-      ok: unhealthy.length === 0,
-      checked: plugins.length,
-      note: `${plugins.length} connector-bundled widget(s) served by connectors (none declared in solution.ui_plugins[])`,
-      plugins,
-      issues: unhealthy.flatMap((p) => p.problems.map((pr) => `${p.id}: ${pr}`)),
-    };
-  }
-
-  // 3. Cross-check each declared plugin against live discovery + render block
-  const plugins = declared.map((d) => {
+    })
+    // 3. Cross-check each declared plugin against live discovery + render block
+    : declared.map((d) => {
     const id = typeof d === "string" ? d : d?.id;
     const problems = [];
     const found = id ? liveById.get(id) : null;
@@ -1310,7 +1350,7 @@ async function verifyWidgetHealth(solution_id, sid) {
     if (found && !render_ok) {
       problems.push("no usable render block — need render.mode + iframeUrl (iframe) or reactNative.component (RN)");
     }
-    return { id: id || "(missing)", discovered: !!found, render_ok, problems };
+    return { id: id || "(missing)", discovered: !!found, render_ok, problems, render };
   });
 
   // 4. PROTOCOL CHECK on the served HTML. Steps 1-3 prove a widget is declared,
@@ -1319,35 +1359,86 @@ async function verifyWidgetHealth(solution_id, sid) {
   //    Read the SOURCE we serve rather than fetching the rendered iframe: the
   //    source is what a fix would edit, and it needs no browser or signed URL.
   //    Plugin ids are `mcp:<connector>:<name>`, so one source read per connector
-  //    covers all of its widgets.
+  //    covers all of its widgets. Each widget is judged on ITS OWN page only
+  //    (_widgetPages): a problem in one page of a connector is that page's, never
+  //    every widget of the connector (AGL 2026-12-11: the checker blamed two pages
+  //    that never sent the message and left out the one that did).
   const connectorsSeen = new Map();   // connectorId -> [{path, content}]
+  const unreadable = new Map();       // connectorId -> why its source could not be read
+  const noSource = new Set();         // platform connectors: no source in this solution to check or fix
+  const deployedOnly = new Set();     // no authored source: judged on the copy Core serves
+  const byConnector = new Map();      // connectorId -> [plugin]
   for (const p of plugins) {
     const connectorId = String(p.id || "").startsWith("mcp:") ? String(p.id).split(":")[1] : null;
     if (!connectorId) continue;
+    // A platform connector's widget (gmail-mcp, browser-mcp, ...) has no source in this solution to check or fix.
+    if (liveById.get(p.id)?._owner === "platform") { noSource.add(connectorId); continue; }
+    if (!byConnector.has(connectorId)) byConnector.set(connectorId, []);
+    byConnector.get(connectorId).push(p);
     if (!connectorsSeen.has(connectorId)) {
       try {
         const src = await get(apiPath`/deploy/solutions/${solution_id}/connectors/${connectorId}/source`, sid);
         connectorsSeen.set(connectorId, Array.isArray(src?.files) ? src.files : []);
-      } catch {
-        connectorsSeen.set(connectorId, []);   // unreadable source is not a verdict
+      } catch (e) {
+        connectorsSeen.set(connectorId, []);
+        if (e?.status === 404 && jsonBodyOf(e.body)?.code === "AUTHORED_SOURCE_MISSING") {
+          // No authored source, yet Core runs it: judge the copy Core serves, and say so; if even that
+          // cannot be read, the check did not run.
+          try {
+            const dep = await get(apiPath`/deploy/solutions/${solution_id}/connectors/${connectorId}/deployed-source`, sid);
+            connectorsSeen.set(connectorId, Array.isArray(dep?.files) ? dep.files : []);
+            deployedOnly.add(connectorId);
+          } catch (e2) {
+            unreadable.set(connectorId, `no authored source, and the deployed copy could not be read either (${e2?.message || e2}); recover it with ateam_recover_connector_source`);
+          }
+        } else {
+          // Unreadable source: the protocol check did not run, so it must not read as passed.
+          unreadable.set(connectorId, e?.message || String(e));
+        }
       }
     }
-    const html = (connectorsSeen.get(connectorId) || [])
-      .filter((f) => /ui-dist\/.*\.html$/.test(f?.path || ""))
-      .map((f) => f?.content || "")
-      .join("\n");
-    const protoProblems = _widgetProtocolProblems(html);
-    if (protoProblems.length) {
-      p.problems.push(...protoProblems);
-      p.fix_with = `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/ui-dist/<widget>/index.html", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
+  }
+  for (const [connectorId, own] of byConnector) {
+    if (unreadable.has(connectorId)) {
+      for (const p of own) {
+        p.problems.push(`protocol check could not run: the source of connector ${connectorId} could not be read (${unreadable.get(connectorId)}). Run ateam_verify again; if it repeats, check the connector with ateam_get_connector_source.`);
+      }
+      continue;
+    }
+    const pages = _widgetPages(own, connectorsSeen.get(connectorId) || []);
+    for (const p of own) {
+      const files = pages.get(p.id) || [];
+      const protoProblems = _widgetProtocolProblems(files.map((f) => f?.content || "").join("\n"));
+      if (protoProblems.length) {
+        p.problems.push(...protoProblems);
+        const where = files.length === 1 ? files[0].path.replace(/^.*?(ui-dist\/)/, "$1") : "ui-dist/<widget>/index.html";
+        p.fix_with = deployedOnly.has(connectorId)
+          ? `This connector has no authored source (judged on the copy Core runs). Recover it first: ateam_recover_connector_source(solution_id, "${connectorId}"), then fix connectors/${connectorId}/${where} and redeploy with ateam_upload_connector.`
+          : `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
+      }
+    }
+    // A served page no declared widget owns: reported as that page (its path is unique), never on a widget.
+    for (const f of pages.unowned) {
+      const protoProblems = _widgetProtocolProblems(f?.content || "");
+      if (!protoProblems.length) continue;
+      const where = String(f.path).replace(/^.*?(ui-dist\/)/, "$1");
+      plugins.push({
+        id: `connectors/${connectorId}/${where}`, page_only: true,
+        problems: [`a page of connector ${connectorId} no widget in ui_plugins[] opens: ${protoProblems.join("; ")}`],
+        fix_with: `Fix the page's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`,
+      });
     }
   }
+  for (const p of plugins) delete p.render;
 
   const unhealthy = plugins.filter((p) => p.problems.length);
   return {
     ok: unhealthy.length === 0,
     checked: plugins.length,
     healthy: plugins.length - unhealthy.length,
+    ...(bundled && { note: `${live.length} connector-bundled widget(s) served by connectors (none declared in solution.ui_plugins[])` }),
+    ...(noSource.size && { protocol_not_checked: [...noSource].map((c) => `${c}: a platform connector, no source in this solution to check`) }),
+    ...(deployedOnly.size && { judged_on_deployed_copy: [...deployedOnly].map((c) => `${c}: no authored source; its pages were judged on the copy Core runs (ateam_recover_connector_source makes it editable)`) }),
     plugins,
     ...(unhealthy.length && {
       issues: unhealthy.map((p) => `${p.id}: ${p.problems.join("; ")}`),
