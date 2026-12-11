@@ -36,7 +36,15 @@ test("a widget whose page is not found is not blamed for other pages", () => {
   assert.deepEqual(m.get("mcp:lab-mcp:today").map((f) => f.path), ["connectors/lab-mcp/ui-dist/today/index.html"]);
   assert.deepEqual(m.get("mcp:lab-mcp:rn"), []);
   assert.deepEqual(m.get("mcp:lab-mcp:ext"), []);
-})
+});
+
+test("a widget that names a page owns only that page, never its folder's", () => {
+  const w = [{ id: "mcp:lab-mcp:findings", render: { iframeUrl: "https://example.com/p.html" } },
+    { id: "mcp:lab-mcp:setup", render: { iframeUrl: "/ui/setup/missing.html" } }, { id: "mcp:lab-mcp:today", render: { iframeUrl: "//cdn.example.com/x.html" } }];
+  const m = _widgetPages(w, files);
+  for (const x of w) assert.deepEqual(m.get(x.id), [], x.id);
+  assert.equal(m.unowned.length, 3, "their folders' pages are judged as pages");
+});
 
 test("open-side-chat is a message the host acts on", () => {
   assert.deepEqual(_widgetProtocolProblems(good), []);

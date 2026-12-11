@@ -1249,7 +1249,8 @@ export function _widgetProtocolProblems(html) {
 // WHICH SERVED PAGE IS WHOSE: for the widgets of ONE connector, the HTML files of its
 // source that are each widget's own page. A widget's page is the file its render block
 // opens (render.iframeUrl, flat or under render.iframe: "/ui/<path>" and "/<path>" both
-// mean ui-dist/<path>, as Core reads it), else the HTML under its own folder
+// mean ui-dist/<path>, as Core reads it; an outside address or a name with no file here
+// owns no page), and only when it names none the HTML under its own folder
 // ui-dist/<folder>/ (the folder is the last part of its id `mcp:<connector>:<folder>`).
 // `.unowned`: the pages no widget owns, which the caller judges one by one, so a page
 // in an unusual place is still checked without blaming a widget for it. Pure.
@@ -1262,12 +1263,16 @@ export function _widgetPages(widgets, files) {
     const r = w?.render || {};
     const url = typeof r.iframeUrl === "string" ? r.iframeUrl : typeof r.iframe?.iframeUrl === "string" ? r.iframe.iframeUrl : null;
     let mine = [];
-    if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url)) {
-      const at = url.split(/[?#]/)[0].replace(/^\/(?:ui\/)?/, "").replace(/^\.\//, "");
-      mine = html.filter((f) => rel(f) === at);
+    if (url) {
+      // A page it names is the only page it opens: an outside address, or a name with no file here, owns none.
+      if (!/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url)) {
+        const at = url.split(/[?#]/)[0].replace(/^\/(?:ui\/)?/, "").replace(/^\.\//, "");
+        mine = html.filter((f) => rel(f) === at);
+      }
+    } else {
+      const folder = String(w?.id || "").split(":")[2];
+      if (folder) mine = html.filter((f) => rel(f).startsWith(`${folder}/`));
     }
-    const folder = String(w?.id || "").split(":")[2];
-    if (!mine.length && folder) mine = html.filter((f) => rel(f).startsWith(`${folder}/`));
     mine.forEach((f) => owned.add(f));
     out.set(w?.id, mine);
   }
@@ -1307,27 +1312,19 @@ async function verifyWidgetHealth(solution_id, sid) {
   if (declared.length === 0 && live.length === 0) return null;
 
   // Nothing declared but connectors SERVE widgets → verify the live
-  // (connector-bundled) set instead of falsely reporting "no widgets".
-  if (declared.length === 0) {
-    const plugins = live.map((p) => {
+  // (connector-bundled) set instead of falsely reporting "no widgets", and run
+  // the same protocol check on its pages below.
+  const bundled = declared.length === 0;
+  const plugins = bundled
+    ? live.map((p) => {
       const render_ok = _widgetHasRender(p?.render);
       return {
-        id: p?.id || "(missing)", discovered: true, render_ok, source: "connector-bundled",
+        id: p?.id || "(missing)", discovered: true, render_ok, source: "connector-bundled", render: p?.render || null,
         problems: render_ok ? [] : ["no usable render block — need render.mode + iframeUrl (iframe) or reactNative.component (RN)"],
       };
-    });
-    const unhealthy = plugins.filter((p) => p.problems.length);
-    return {
-      ok: unhealthy.length === 0,
-      checked: plugins.length,
-      note: `${plugins.length} connector-bundled widget(s) served by connectors (none declared in solution.ui_plugins[])`,
-      plugins,
-      issues: unhealthy.flatMap((p) => p.problems.map((pr) => `${p.id}: ${pr}`)),
-    };
-  }
-
-  // 3. Cross-check each declared plugin against live discovery + render block
-  const plugins = declared.map((d) => {
+    })
+    // 3. Cross-check each declared plugin against live discovery + render block
+    : declared.map((d) => {
     const id = typeof d === "string" ? d : d?.id;
     const problems = [];
     const found = id ? liveById.get(id) : null;
@@ -1400,6 +1397,7 @@ async function verifyWidgetHealth(solution_id, sid) {
     ok: unhealthy.length === 0,
     checked: plugins.length,
     healthy: plugins.length - unhealthy.length,
+    ...(bundled && { note: `${live.length} connector-bundled widget(s) served by connectors (none declared in solution.ui_plugins[])` }),
     plugins,
     ...(unhealthy.length && {
       issues: unhealthy.map((p) => `${p.id}: ${p.problems.join("; ")}`),
