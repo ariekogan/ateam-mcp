@@ -1671,7 +1671,7 @@ export const tools = [
       "Sign this session in to an A-Team workspace (tenant) with an API key — for a caller that holds the key OUTSIDE the chat: a local (stdio) ateam-mcp process reading it from a file, a platform proxy, a script, a self-hosted setup. A session must be signed in before any workspace operation. " +
       `${NO_SIGN_IN_NEEDED}\n\n` +
       `${NO_KEY_IN_CHAT}\n\n` +
-      "Personal sign-in (approved in the A-Team app): takes NO key; `tenant` (or none, to list) works as ateam_switch_workspace, for clients that cannot see that tool. ateam_bootstrap's `session` field gives the steps for this connection.\n\n" +
+      "How a user signs in depends on how this server is connected (the hosted connector signs in in the browser, with no ateam_auth call): ateam_bootstrap's `session` field gives the steps. Personal sign-in: `tenant` = ateam_switch_workspace.\n\n" +
       `${KEY_PICKS_ENVIRONMENT} ` +
       "An ADAS_API_KEY environment variable does NOT sign a session in: a key baked into a shared config could point work at the wrong workspace, so workspace tools refuse until the session signs in. For cross-tenant admin operations, use master_key instead of api_key.",
     inputSchema: {
