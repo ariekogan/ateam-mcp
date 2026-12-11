@@ -1250,8 +1250,9 @@ export function _widgetProtocolProblems(html) {
 // source that are each widget's own page. A widget's page is the file its render block
 // opens (render.iframeUrl, flat or under render.iframe: "/ui/<path>" and "/<path>" both
 // mean ui-dist/<path>, as Core reads it; an outside address or a name with no file here
-// owns no page), and only when it names none the HTML under its own folder
-// ui-dist/<folder>/ (the folder is the last part of its id `mcp:<connector>:<folder>`).
+// owns no page), a phone-only widget (React Native render, no iframeUrl) owns none, and
+// only a widget with no page named the HTML under its own folder ui-dist/<folder>/
+// (the folder is the last part of its id `mcp:<connector>:<folder>`).
 // `.unowned`: the pages no widget owns, which the caller judges one by one, so a page
 // in an unusual place is still checked without blaming a widget for it. Pure.
 export function _widgetPages(widgets, files) {
@@ -1269,6 +1270,10 @@ export function _widgetPages(widgets, files) {
         const at = url.split(/[?#]/)[0].replace(/^\/(?:ui\/)?/, "").replace(/^\.\//, "");
         mine = html.filter((f) => rel(f) === at);
       }
+    } else if (r.mode === "react-native" || (r.reactNative?.component && r.mode !== "iframe")) {
+      // A phone-only widget opens no served page: it owns none, and an old page left in
+      // its folder is judged as an unowned page, never pinned on it.
+      mine = [];
     } else {
       const folder = String(w?.id || "").split(":")[2];
       if (folder) mine = html.filter((f) => rel(f).startsWith(`${folder}/`));
@@ -1352,6 +1357,7 @@ async function verifyWidgetHealth(solution_id, sid) {
   //    every widget of the connector (AGL 2026-12-11: the checker blamed two pages
   //    that never sent the message and left out the one that did).
   const connectorsSeen = new Map();   // connectorId -> [{path, content}]
+  const unreadable = new Map();       // connectorId -> why its source could not be read
   const byConnector = new Map();      // connectorId -> [plugin]
   for (const p of plugins) {
     const connectorId = String(p.id || "").startsWith("mcp:") ? String(p.id).split(":")[1] : null;
@@ -1362,12 +1368,20 @@ async function verifyWidgetHealth(solution_id, sid) {
       try {
         const src = await get(apiPath`/deploy/solutions/${solution_id}/connectors/${connectorId}/source`, sid);
         connectorsSeen.set(connectorId, Array.isArray(src?.files) ? src.files : []);
-      } catch {
-        connectorsSeen.set(connectorId, []);   // unreadable source is not a verdict
+      } catch (e) {
+        // Unreadable source: the protocol check did not run, so it must not read as passed.
+        connectorsSeen.set(connectorId, []);
+        unreadable.set(connectorId, e?.message || String(e));
       }
     }
   }
   for (const [connectorId, own] of byConnector) {
+    if (unreadable.has(connectorId)) {
+      for (const p of own) {
+        p.problems.push(`protocol check could not run: the source of connector ${connectorId} could not be read (${unreadable.get(connectorId)}). Run ateam_verify again; if it repeats, check the connector with ateam_get_connector_source.`);
+      }
+      continue;
+    }
     const pages = _widgetPages(own, connectorsSeen.get(connectorId) || []);
     for (const p of own) {
       const files = pages.get(p.id) || [];

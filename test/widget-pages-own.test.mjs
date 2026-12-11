@@ -55,3 +55,14 @@ test("a page no declared widget owns is still handed back to be judged", () => {
   assert.deepEqual(m.unowned.map((f) => f.path).sort(),
     ["connectors/lab-mcp/ui-dist/findings/index.html", "connectors/lab-mcp/ui-dist/setup/index.html"]);
 });
+
+test("a phone-only widget owns no page, even an old page left in its folder", () => {
+  for (const render of [{ mode: "react-native", reactNative: { component: "Findings" } }, { reactNative: { component: "Findings" } }]) {
+    const m = _widgetPages([{ id: "mcp:lab-mcp:findings", render }], files);
+    assert.deepEqual(m.get("mcp:lab-mcp:findings"), []);
+    assert.ok(m.unowned.some((f) => f.path.endsWith("findings/index.html")), "the old page is judged as a page");
+  }
+  // A widget with both renders still owns the page it names.
+  const both = [{ id: "mcp:lab-mcp:findings", render: { mode: "iframe", iframeUrl: "/ui/findings/index.html", reactNative: { component: "F" } } }];
+  assert.equal(_widgetPages(both, files).get("mcp:lab-mcp:findings").length, 1);
+});

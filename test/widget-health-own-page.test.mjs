@@ -53,3 +53,13 @@ for (const [name, declared] of [["declared", live.map((p) => p.id)], ["connector
     assert.ok(out.widgets.plugins.every((p) => !("render" in p)), "render blocks stay out of the answer");
   });
 }
+
+for (const [name, declared] of [["declared", live.map((p) => p.id)], ["connector-bundled", []]]) {
+  test(`${name} widgets: a source that cannot be read is never reported as passed`, async () => {
+    const r = base(declared);
+    r["GET /deploy/solutions/sol/connectors/lab-mcp/source"] = { status: 500, body: { error: "busy" } };
+    const out = await verify(r);
+    assert.equal(out.widgets.ok, false);
+    assert.equal(out.widgets.plugins.filter((p) => p.problems.some((x) => /protocol check could not run/.test(x))).length, 3);
+  });
+}
