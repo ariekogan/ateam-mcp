@@ -1246,6 +1246,36 @@ export function _widgetProtocolProblems(html) {
 }
 
 
+// WHICH SERVED PAGE IS WHOSE: for the widgets of ONE connector, the HTML files of its
+// source that are each widget's own page. A widget's page is the file its render block
+// opens (render.iframeUrl, flat or under render.iframe: "/ui/<path>" and "/<path>" both
+// mean ui-dist/<path>, as Core reads it), else the HTML under its own folder
+// ui-dist/<folder>/ (the folder is the last part of its id `mcp:<connector>:<folder>`).
+// A widget whose own page is not found is judged on the connector's pages that no
+// widget owns, so a page in an unusual place is still checked. Pure.
+export function _widgetPages(widgets, files) {
+  const html = (Array.isArray(files) ? files : []).filter((f) => /ui-dist\/.*\.html$/.test(f?.path || ""));
+  const rel = (f) => String(f.path).replace(/^.*?ui-dist\//, "");
+  const out = new Map();
+  const owned = new Set();
+  for (const w of Array.isArray(widgets) ? widgets : []) {
+    const r = w?.render || {};
+    const url = typeof r.iframeUrl === "string" ? r.iframeUrl : typeof r.iframe?.iframeUrl === "string" ? r.iframe.iframeUrl : null;
+    let mine = [];
+    if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+      const at = url.split(/[?#]/)[0].replace(/^\/(?:ui\/)?/, "").replace(/^\.\//, "");
+      mine = html.filter((f) => rel(f) === at);
+    }
+    const folder = String(w?.id || "").split(":")[2];
+    if (!mine.length && folder) mine = html.filter((f) => rel(f).startsWith(`${folder}/`));
+    mine.forEach((f) => owned.add(f));
+    out.set(w?.id, mine);
+  }
+  const unowned = html.filter((f) => !owned.has(f));
+  for (const [id, mine] of out) if (!mine.length) out.set(id, unowned);
+  return out;
+}
+
 async function verifyWidgetHealth(solution_id, sid) {
   // 1. Declared plugins — solution.ui_plugins[]
   let declared = [];
@@ -1310,7 +1340,7 @@ async function verifyWidgetHealth(solution_id, sid) {
     if (found && !render_ok) {
       problems.push("no usable render block — need render.mode + iframeUrl (iframe) or reactNative.component (RN)");
     }
-    return { id: id || "(missing)", discovered: !!found, render_ok, problems };
+    return { id: id || "(missing)", discovered: !!found, render_ok, problems, render };
   });
 
   // 4. PROTOCOL CHECK on the served HTML. Steps 1-3 prove a widget is declared,
@@ -1319,11 +1349,17 @@ async function verifyWidgetHealth(solution_id, sid) {
   //    Read the SOURCE we serve rather than fetching the rendered iframe: the
   //    source is what a fix would edit, and it needs no browser or signed URL.
   //    Plugin ids are `mcp:<connector>:<name>`, so one source read per connector
-  //    covers all of its widgets.
+  //    covers all of its widgets. Each widget is judged on ITS OWN page only
+  //    (_widgetPages): a problem in one page of a connector is that page's, never
+  //    every widget of the connector (AGL 2026-12-11: the checker blamed two pages
+  //    that never sent the message and left out the one that did).
   const connectorsSeen = new Map();   // connectorId -> [{path, content}]
+  const byConnector = new Map();      // connectorId -> [plugin]
   for (const p of plugins) {
     const connectorId = String(p.id || "").startsWith("mcp:") ? String(p.id).split(":")[1] : null;
     if (!connectorId) continue;
+    if (!byConnector.has(connectorId)) byConnector.set(connectorId, []);
+    byConnector.get(connectorId).push(p);
     if (!connectorsSeen.has(connectorId)) {
       try {
         const src = await get(apiPath`/deploy/solutions/${solution_id}/connectors/${connectorId}/source`, sid);
@@ -1332,16 +1368,20 @@ async function verifyWidgetHealth(solution_id, sid) {
         connectorsSeen.set(connectorId, []);   // unreadable source is not a verdict
       }
     }
-    const html = (connectorsSeen.get(connectorId) || [])
-      .filter((f) => /ui-dist\/.*\.html$/.test(f?.path || ""))
-      .map((f) => f?.content || "")
-      .join("\n");
-    const protoProblems = _widgetProtocolProblems(html);
-    if (protoProblems.length) {
-      p.problems.push(...protoProblems);
-      p.fix_with = `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/ui-dist/<widget>/index.html", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
+  }
+  for (const [connectorId, own] of byConnector) {
+    const pages = _widgetPages(own, connectorsSeen.get(connectorId) || []);
+    for (const p of own) {
+      const files = pages.get(p.id) || [];
+      const protoProblems = _widgetProtocolProblems(files.map((f) => f?.content || "").join("\n"));
+      if (protoProblems.length) {
+        p.problems.push(...protoProblems);
+        const where = files.length === 1 ? files[0].path.replace(/^.*?(ui-dist\/)/, "$1") : "ui-dist/<widget>/index.html";
+        p.fix_with = `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
+      }
     }
   }
+  for (const p of plugins) delete p.render;
 
   const unhealthy = plugins.filter((p) => p.problems.length);
   return {

@@ -1,0 +1,42 @@
+// The widget check judges each widget on ITS OWN page (src/tools.js _widgetPages), never on
+// every page of its connector: AGL 2026-12-11, a message sent by one page was blamed on two
+// other pages of the same connector, and the page that sent it was left out.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { _widgetPages, _widgetProtocolProblems } from "../src/tools.js";
+
+const page = (path, content = "") => ({ path, content });
+const bad = `<script>parent.postMessage({ source: "adas-plugin", message: { type: "no-such-type", payload: {} } }, "*")</script>`;
+const good = `<script>parent.postMessage({ source: "adas-plugin", message: { type: "open-side-chat", payload: { title: "x" } } }, "*")</script>`;
+const files = [
+  page("connectors/lab-mcp/ui-dist/today/index.html", good),
+  page("connectors/lab-mcp/ui-dist/setup/index.html", ""),
+  page("connectors/lab-mcp/ui-dist/findings/index.html", bad),
+  page("connectors/lab-mcp/server.js", bad),
+];
+
+test("each widget gets its own folder's page", () => {
+  const w = ["today", "setup", "findings"].map((f) => ({ id: `mcp:lab-mcp:${f}` }));
+  const m = _widgetPages(w, files);
+  const flagged = w.filter((x) => _widgetProtocolProblems(m.get(x.id).map((f) => f.content).join("\n")).length).map((x) => x.id);
+  assert.deepEqual(flagged, ["mcp:lab-mcp:findings"]);
+});
+
+test("the render block's page wins over the folder", () => {
+  const w = [{ id: "mcp:lab-mcp:today", render: { mode: "iframe", iframeUrl: "/ui/findings/index.html?x=1" } }];
+  assert.deepEqual(_widgetPages(w, files).get("mcp:lab-mcp:today").map((f) => f.path), ["connectors/lab-mcp/ui-dist/findings/index.html"]);
+  const nested = [{ id: "mcp:lab-mcp:x", render: { iframe: { iframeUrl: "/setup/index.html" } } }];
+  assert.deepEqual(_widgetPages(nested, files).get("mcp:lab-mcp:x").map((f) => f.path), ["connectors/lab-mcp/ui-dist/setup/index.html"]);
+});
+
+test("a widget whose page is not found is judged on the pages no widget owns", () => {
+  const w = [{ id: "mcp:lab-mcp:today" }, { id: "mcp:lab-mcp:elsewhere" }];
+  const m = _widgetPages(w, files);
+  assert.deepEqual(m.get("mcp:lab-mcp:today").map((f) => f.path), ["connectors/lab-mcp/ui-dist/today/index.html"]);
+  assert.deepEqual(m.get("mcp:lab-mcp:elsewhere").map((f) => f.path).sort(),
+    ["connectors/lab-mcp/ui-dist/findings/index.html", "connectors/lab-mcp/ui-dist/setup/index.html"]);
+});
+
+test("open-side-chat is a message the host acts on", () => {
+  assert.deepEqual(_widgetProtocolProblems(good), []);
+});
