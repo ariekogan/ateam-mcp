@@ -66,12 +66,22 @@ for (const [name, declared] of [["declared", live.map((p) => p.id)], ["connector
 }
 
 for (const [name, declared] of [["declared", live.map((p) => p.id)], ["connector-bundled", []]]) {
-  test(`${name} widgets: a connector with no authored source (a platform connector) is noted, never a problem`, async () => {
+  test(`${name} widgets: no authored source -> judged on the copy Core runs, and said so`, async () => {
+    const r = base(declared);
+    r["GET /deploy/solutions/sol/connectors/lab-mcp/deployed-source"] = r["GET /deploy/solutions/sol/connectors/lab-mcp/source"];
+    r["GET /deploy/solutions/sol/connectors/lab-mcp/source"] = { status: 404, body: { ok: false, code: "AUTHORED_SOURCE_MISSING" } };
+    const out = await verify(r);
+    assert.equal(out.widgets.ok, false);
+    assert.deepEqual(out.widgets.plugins.filter((p) => p.problems.length).map((p) => p.id), ["mcp:lab-mcp:findings"]);
+    assert.match(out.widgets.plugins.find((p) => p.id === "mcp:lab-mcp:findings").fix_with, /ateam_recover_connector_source/);
+    assert.match(out.widgets.judged_on_deployed_copy.join(" "), /lab-mcp/);
+  });
+  test(`${name} widgets: no authored source and no readable deployed copy -> could not run`, async () => {
     const r = base(declared);
     r["GET /deploy/solutions/sol/connectors/lab-mcp/source"] = { status: 404, body: { ok: false, code: "AUTHORED_SOURCE_MISSING" } };
     const out = await verify(r);
-    assert.equal(out.widgets.ok, true);
-    assert.match(out.widgets.protocol_not_checked.join(" "), /lab-mcp/);
+    assert.equal(out.widgets.ok, false);
+    assert.equal(out.widgets.plugins.filter((p) => p.problems.some((x) => /could not run/.test(x))).length, 3);
   });
 }
 

@@ -1365,7 +1365,8 @@ async function verifyWidgetHealth(solution_id, sid) {
   //    that never sent the message and left out the one that did).
   const connectorsSeen = new Map();   // connectorId -> [{path, content}]
   const unreadable = new Map();       // connectorId -> why its source could not be read
-  const noSource = new Set();         // connectors with no authored source here (a platform connector): nothing to check
+  const noSource = new Set();         // platform connectors: no source in this solution to check or fix
+  const deployedOnly = new Set();     // no authored source: judged on the copy Core serves
   const byConnector = new Map();      // connectorId -> [plugin]
   for (const p of plugins) {
     const connectorId = String(p.id || "").startsWith("mcp:") ? String(p.id).split(":")[1] : null;
@@ -1381,8 +1382,15 @@ async function verifyWidgetHealth(solution_id, sid) {
       } catch (e) {
         connectorsSeen.set(connectorId, []);
         if (e?.status === 404 && jsonBodyOf(e.body)?.code === "AUTHORED_SOURCE_MISSING") {
-          // No authored source here (a platform connector, or one only Core holds): nothing the builder could fix.
-          noSource.add(connectorId);
+          // No authored source, yet Core runs it: judge the copy Core serves, and say so; if even that
+          // cannot be read, the check did not run.
+          try {
+            const dep = await get(apiPath`/deploy/solutions/${solution_id}/connectors/${connectorId}/deployed-source`, sid);
+            connectorsSeen.set(connectorId, Array.isArray(dep?.files) ? dep.files : []);
+            deployedOnly.add(connectorId);
+          } catch (e2) {
+            unreadable.set(connectorId, `no authored source, and the deployed copy could not be read either (${e2?.message || e2}); recover it with ateam_recover_connector_source`);
+          }
         } else {
           // Unreadable source: the protocol check did not run, so it must not read as passed.
           unreadable.set(connectorId, e?.message || String(e));
@@ -1404,7 +1412,9 @@ async function verifyWidgetHealth(solution_id, sid) {
       if (protoProblems.length) {
         p.problems.push(...protoProblems);
         const where = files.length === 1 ? files[0].path.replace(/^.*?(ui-dist\/)/, "$1") : "ui-dist/<widget>/index.html";
-        p.fix_with = `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
+        p.fix_with = deployedOnly.has(connectorId)
+          ? `This connector has no authored source (judged on the copy Core runs). Recover it first: ateam_recover_connector_source(solution_id, "${connectorId}"), then fix connectors/${connectorId}/${where} and redeploy with ateam_upload_connector.`
+          : `Fix the widget's postMessage code and redeploy: ateam_github_patch(solution_id, "connectors/${connectorId}/${where}", ...) then ateam_upload_connector(solution_id, "${connectorId}", github:true). The exact working shape is in ateam_get_examples(type:"ui-plugin-iframe").`;
       }
     }
     // A served page no declared widget owns: reported as that page (its path is unique), never on a widget.
@@ -1427,7 +1437,8 @@ async function verifyWidgetHealth(solution_id, sid) {
     checked: plugins.length,
     healthy: plugins.length - unhealthy.length,
     ...(bundled && { note: `${live.length} connector-bundled widget(s) served by connectors (none declared in solution.ui_plugins[])` }),
-    ...(noSource.size && { protocol_not_checked: [...noSource].map((c) => `${c}: no authored source in this solution (a platform connector, or one only Core holds), so its pages were not read`) }),
+    ...(noSource.size && { protocol_not_checked: [...noSource].map((c) => `${c}: a platform connector, no source in this solution to check`) }),
+    ...(deployedOnly.size && { judged_on_deployed_copy: [...deployedOnly].map((c) => `${c}: no authored source; its pages were judged on the copy Core runs (ateam_recover_connector_source makes it editable)`) }),
     plugins,
     ...(unhealthy.length && {
       issues: unhealthy.map((p) => `${p.id}: ${p.problems.join("; ")}`),
