@@ -63,3 +63,22 @@ for (const [name, declared] of [["declared", live.map((p) => p.id)], ["connector
     assert.equal(out.widgets.plugins.filter((p) => p.problems.some((x) => /protocol check could not run/.test(x))).length, 3);
   });
 }
+
+for (const [name, declared] of [["declared", live.map((p) => p.id)], ["connector-bundled", []]]) {
+  test(`${name} widgets: a connector with no authored source (a platform connector) is noted, never a problem`, async () => {
+    const r = base(declared);
+    r["GET /deploy/solutions/sol/connectors/lab-mcp/source"] = { status: 404, body: { ok: false, code: "AUTHORED_SOURCE_MISSING" } };
+    const out = await verify(r);
+    assert.equal(out.widgets.ok, true);
+    assert.match(out.widgets.protocol_not_checked.join(" "), /lab-mcp/);
+  });
+}
+
+test("a platform connector's widget is not read at all", async () => {
+  const r = base([]);
+  r["GET /deploy/solutions/sol/ui-plugins"] = { body: { plugins: live.map((p) => ({ ...p, _owner: "platform" })) } };
+  r["GET /deploy/solutions/sol/connectors/lab-mcp/source"] = { status: 500, body: { error: "must not be read" } };
+  const out = await verify(r);
+  assert.equal(out.widgets.ok, true);
+  assert.ok(out.widgets.protocol_not_checked);
+});

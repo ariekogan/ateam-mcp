@@ -1358,10 +1358,13 @@ async function verifyWidgetHealth(solution_id, sid) {
   //    that never sent the message and left out the one that did).
   const connectorsSeen = new Map();   // connectorId -> [{path, content}]
   const unreadable = new Map();       // connectorId -> why its source could not be read
+  const noSource = new Set();         // connectors with no authored source here (a platform connector): nothing to check
   const byConnector = new Map();      // connectorId -> [plugin]
   for (const p of plugins) {
     const connectorId = String(p.id || "").startsWith("mcp:") ? String(p.id).split(":")[1] : null;
     if (!connectorId) continue;
+    // A platform connector's widget (gmail-mcp, browser-mcp, ...) has no source in this solution to check or fix.
+    if (liveById.get(p.id)?._owner === "platform") { noSource.add(connectorId); continue; }
     if (!byConnector.has(connectorId)) byConnector.set(connectorId, []);
     byConnector.get(connectorId).push(p);
     if (!connectorsSeen.has(connectorId)) {
@@ -1369,9 +1372,14 @@ async function verifyWidgetHealth(solution_id, sid) {
         const src = await get(apiPath`/deploy/solutions/${solution_id}/connectors/${connectorId}/source`, sid);
         connectorsSeen.set(connectorId, Array.isArray(src?.files) ? src.files : []);
       } catch (e) {
-        // Unreadable source: the protocol check did not run, so it must not read as passed.
         connectorsSeen.set(connectorId, []);
-        unreadable.set(connectorId, e?.message || String(e));
+        if (e?.status === 404 && jsonBodyOf(e.body)?.code === "AUTHORED_SOURCE_MISSING") {
+          // No authored source here (a platform connector, or one only Core holds): nothing the builder could fix.
+          noSource.add(connectorId);
+        } else {
+          // Unreadable source: the protocol check did not run, so it must not read as passed.
+          unreadable.set(connectorId, e?.message || String(e));
+        }
       }
     }
   }
@@ -1412,6 +1420,7 @@ async function verifyWidgetHealth(solution_id, sid) {
     checked: plugins.length,
     healthy: plugins.length - unhealthy.length,
     ...(bundled && { note: `${live.length} connector-bundled widget(s) served by connectors (none declared in solution.ui_plugins[])` }),
+    ...(noSource.size && { protocol_not_checked: [...noSource].map((c) => `${c}: no authored source in this solution (a platform connector, or one only Core holds), so its pages were not read`) }),
     plugins,
     ...(unhealthy.length && {
       issues: unhealthy.map((p) => `${p.id}: ${p.problems.join("; ")}`),
