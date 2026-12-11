@@ -5990,6 +5990,7 @@ export const handlers = {
         "role.persona (the agent's instructions in prose — this is the irreducible content)",
         "connectors[] (which MCP connector ids the skill uses)",
         "policy.guardrails (optional — always[]/never[] rules)",
+        "policy.approvals (optional — a tool call that needs an OK: approver \"user\" = the person confirms in their next message; approver = a role from identity.consumer_roles = the call waits in Tenant Admin > Pending approvals for a holder of that role and runs once after Approve; ask ateam_design_advisor about action_approval_by_role)",
         "handoff_when (optional — one-sentence routing trigger; LLM-synthesizes one if you omit it)",
       ],
       author_writes_per_solution: [
