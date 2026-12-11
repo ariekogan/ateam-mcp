@@ -1248,8 +1248,9 @@ export function _widgetProtocolProblems(html) {
 
 // WHICH SERVED PAGE IS WHOSE: for the widgets of ONE connector, the HTML files of its
 // source that are each widget's own page. A widget's page is the file its render block
-// opens (render.iframeUrl, flat or under render.iframe: "/ui/<path>" and "/<path>" both
-// mean ui-dist/<path>, as Core reads it; an outside address or a name with no file here
+// opens (render.iframeUrl, flat or under render.iframe: "/ui/<path>", "/<path>" and the
+// address Core serves, "/mcp-ui/<connector>/<path>?<signature>", all mean ui-dist/<path>;
+// an outside address, another connector's page, or a name with no file here
 // owns no page), a phone-only widget (React Native render, no iframeUrl) owns none, and
 // only a widget with no page named the HTML under its own folder ui-dist/<folder>/
 // (the folder is the last part of its id `mcp:<connector>:<folder>`).
@@ -1267,8 +1268,14 @@ export function _widgetPages(widgets, files) {
     if (url) {
       // A page it names is the only page it opens: an outside address, or a name with no file here, owns none.
       if (!/^[a-z][a-z0-9+.-]*:|^\/\//i.test(url)) {
-        const at = url.split(/[?#]/)[0].replace(/^\/(?:ui\/)?/, "").replace(/^\.\//, "");
-        mine = html.filter((f) => rel(f) === at);
+        let at = url.split(/[?#]/)[0];
+        // Core serves a connector's page as /mcp-ui/<connector>/<path>(?signature); a page of ANOTHER connector is not here.
+        const served = at.match(/^\/mcp-ui\/([^/]+)\/(.*)$/);
+        if (served) at = served[1] === String(w?.id || "").split(":")[1] ? served[2] : null;
+        if (at != null) {
+          at = at.replace(/^\/(?:ui\/)?/, "").replace(/^\.\//, "");
+          mine = html.filter((f) => rel(f) === at);
+        }
       }
     } else if (r.mode === "react-native" || (r.reactNative?.component && r.mode !== "iframe")) {
       // A phone-only widget opens no served page: it owns none, and an old page left in

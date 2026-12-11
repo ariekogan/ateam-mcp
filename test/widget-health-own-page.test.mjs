@@ -23,7 +23,8 @@ after(() => server.close());
 
 const bad = `<script>parent.postMessage({ source: "adas-plugin", message: { type: "no-such-type", payload: {} } }, "*")</script>`;
 const good = `<script>parent.postMessage({ source: "adas-plugin", message: { type: "open-side-chat", payload: { title: "x" } } }, "*")</script>`;
-const render = (f) => ({ mode: "iframe", iframeUrl: `/ui/${f}/index.html` });
+// The live catalog gives the address Core serves: /mcp-ui/<connector>/<path>?<signature> (cp.getContextPlugin.js).
+const render = (f) => ({ mode: "iframe", iframeUrl: `/mcp-ui/lab-mcp/${f}/index.html?t=tenanta&exp=1797000000&sig=abc` });
 const live = ["today", "setup", "findings"].map((f) => ({ id: `mcp:lab-mcp:${f}`, render: render(f) }));
 const base = (declared) => ({
   "GET /deploy/solutions/sol/connectors/health": { body: { connectors: [] } },

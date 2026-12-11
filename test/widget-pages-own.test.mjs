@@ -66,3 +66,11 @@ test("a phone-only widget owns no page, even an old page left in its folder", ()
   const both = [{ id: "mcp:lab-mcp:findings", render: { mode: "iframe", iframeUrl: "/ui/findings/index.html", reactNative: { component: "F" } } }];
   assert.equal(_widgetPages(both, files).get("mcp:lab-mcp:findings").length, 1);
 });
+
+test("the address Core serves, /mcp-ui/<connector>/<path>?signature, is the widget's page; another connector's is not", () => {
+  const w = [{ id: "mcp:lab-mcp:a", render: { mode: "iframe", iframeUrl: "/mcp-ui/lab-mcp/findings/index.html?t=x&sig=y" } },
+    { id: "mcp:lab-mcp:b", render: { mode: "iframe", iframeUrl: "/mcp-ui/other-mcp/today/index.html?sig=y" } }];
+  const m = _widgetPages(w, files);
+  assert.deepEqual(m.get("mcp:lab-mcp:a").map((f) => f.path), ["connectors/lab-mcp/ui-dist/findings/index.html"]);
+  assert.deepEqual(m.get("mcp:lab-mcp:b"), []);
+});
