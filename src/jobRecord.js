@@ -102,8 +102,10 @@ function modelsSummary(m) {
   if (!m || typeof m !== "object") return m ?? null;
   const notes = Array.isArray(m.notes) ? m.notes : [];
   return { receipts: m.receipts, servedAsAsked: m.servedAsAsked, otherModel: m.otherModel, unproven: m.unproven, fallbacks: m.fallbacks,
-    notes: notes.slice(0, 10), ...(notes.length > 10 ? { notes_more: notes.length - 10 } : {}) };
+    notes: notes.slice(0, 10).map((n) => clip(n, 300)), ...(notes.length > 10 ? { notes_more: notes.length - 10 } : {}) };
 }
+
+const clip = (v, n) => { const t = typeof v === "string" ? v : JSON.stringify(v); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
 /** A few words about the job, never its whole record (that is part "job"). */
 function jobSummary(job) {
@@ -115,7 +117,7 @@ function jobSummary(job) {
     status: job.status ?? null,
     totalIterations: job.totalIterations ?? null,
     ...(r ? { record: { complete: r.complete, turns: r.turns, plannerCalls: r.plannerCalls,
-      missing: missing.slice(0, 10), ...(missing.length > 10 ? { missing_more: missing.length - 10 } : {}),
+      missing: missing.slice(0, 10).map((m) => clip(m, 300)), ...(missing.length > 10 ? { missing_more: missing.length - 10 } : {}),
       ...(r.models !== undefined ? { models: modelsSummary(r.models) } : {}) } } : {}),
   };
 }
@@ -146,8 +148,12 @@ export function jobRecordIndex(detail, jobId) {
       `This job's record is ${whole.length.toLocaleString()} characters, more than one answer holds, so it comes in parts. ` +
       `Read a part with part:"<name>" (and offset from the previous piece's next_offset until it is null); concatenate the pieces' text, ` +
       `check sha256 (each piece carries its part's), then JSON.parse. part:"all" is Core's whole answer exactly as sent; part:"job" is the job's ` +
-      `whole record (job.record says whether the planner record is whole and what is missing; job.record.models which model answered each planner call: ` +
-      `each turn's modelCall is that call's receipt: its id, the model asked, the server's own answer id and model, and any fallback). "turn:N" is planner turn N (its prompt and answer; ` +
+      `whole record (job.record says whether the planner record is whole and what is missing` +
+      (detail?.data?.job?.record?.models !== undefined
+        ? `; job.record.models which model answered each planner call: each turn's modelCall is that call's receipt: its id, the model asked, ` +
+          `the server's own answer id and model, and any fallback`
+        : "") +
+      `). "turn:N" is planner turn N (its prompt and answer; ` +
       `plannerCalls when a turn asked the planner more than once). ` +
       (Array.isArray(detail?.data?.agentRuns) && detail.data.agentRuns.length
         ? `"agent:N" is the coding agent's run N, recorded whole: its first row (system prompt, tools, task), then each model call (input as sent, ` +
@@ -175,6 +181,15 @@ export function jobRecordIndex(detail, jobId) {
     // Still too long: the turn numbers become their runs ("1-2499", "2501-4940"): exact, so a turn not logged is never offered.
     index.turns = { count: index.turns.length, ranges: numberRanges(index.turns) };
     index._note += ` Too many for a list: "turns" gives them as ranges; every N in a range is a part.`;
+  }
+  if (!fits() && index.job?.record?.models?.notes) {
+    // Long notes: the counts stay, the notes are in part "job".
+    const { notes, notes_more, ...counts } = index.job.record.models;
+    index.job.record.models = { ...counts, notes: 'in part "job" (job.record.models.notes)' };
+  }
+  if (!fits() && index.job?.record) {
+    const { missing, missing_more, ...rest } = index.job.record;
+    index.job.record = { ...rest, missing: `${(missing?.length || 0) + (missing_more || 0)} items, in part "job" (job.record.missing)` };
   }
   return index;
 }
