@@ -137,6 +137,12 @@ export function jobRecordIndex(detail, jobId) {
     index.parts = index.parts.filter((p) => !p.part.startsWith("agent:"));
     index.agent_runs = { count: index.agent_runs.length, note: "Many agent runs: read run N (1 to count) as part:\"agent:N\"; each says whether its record is whole." };
   }
+  if (!fits() && Array.isArray(index.turns)) {
+    // Still too long: the turn numbers become their range (Core numbers turns 1, 2, 3, ...).
+    const t = index.turns;
+    index.turns = { count: t.length, first: t.length ? Math.min(...t) : null, last: t.length ? Math.max(...t) : null };
+    index._note += ` Too many for a list: "turns" gives their count and range; read any N in it.`;
+  }
   return index;
 }
 
@@ -147,7 +153,8 @@ export function jobRecordIndex(detail, jobId) {
 export const AGENT_UNREAD = "Core could not read the agent record just now: try again.";
 
 export function jobRecordPiece(detail, jobId, part, offset = 0) {
-  if (part.startsWith("agent:") && detail?.data?.agentRuns === null) return { ok: false, error: AGENT_UNREAD };
+  const agentUnread = detail?.data?.agentRuns === null;
+  if (part.startsWith("agent:") && agentUnread) return { ok: false, error: AGENT_UNREAD };
   let value;
   if (part === "all") value = detail;
   else {
@@ -182,6 +189,8 @@ export function jobRecordPiece(detail, jobId, part, offset = 0) {
     sha256: sha256(text),
     offset: start,
     next_offset: end < text.length ? end : null,
+    // The agent runs were asked for and Core could not read them: said on every piece, whatever the part.
+    ...(agentUnread ? { agent_runs_unread: AGENT_UNREAD } : {}),
     text: text.slice(start, end),
   };
 }

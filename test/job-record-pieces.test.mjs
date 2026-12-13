@@ -187,6 +187,10 @@ test("a record Core could not read is said so everywhere, never shown as no runs
   reply = { ok: true, success: true, data: { job: { id: "job_big" }, iterations: [{ index: 1 }], agentRuns: null } };
   const small = await call({ include_agent: true });
   assert.match(small.agent_runs_unread, /could not read/, "a small answer says it too");
+  reply = { ...BIG, data: { ...BIG.data, agentRuns: null } };
+  const all = await call({ part: "all", include_agent: true });
+  assert.equal(all.ok, true);
+  assert.match(all.agent_runs_unread, /could not read/, "part all says it too");
 });
 
 test("the index always fits: a thousand agent runs are listed as a count", async () => {
@@ -197,4 +201,15 @@ test("the index always fits: a thousand agent runs are listed as a count", async
   assert.equal(out.parts.some((p) => p.part.startsWith("agent:")), false);
   const { value } = await readWhole("agent:1000");
   assert.equal(value.runId, "ar_999");
+});
+
+test("the index always fits: thousands of turns AND a thousand agent runs", async () => {
+  const iterations = Array.from({ length: 4940 }, (_, i) => ({ index: i + 1, planner: { prompt: `p${i}` } }));
+  const runs = Array.from({ length: 1000 }, (_, i) => ({ runId: `ar_${i}`, complete: true, missing: [], rows: [] }));
+  reply = { ok: true, success: true, data: { job: { id: "job_big" }, iterations, agentRuns: runs } };
+  const out = await call({ include_agent: true });
+  assert.equal(out.agent_runs.count, 1000);
+  assert.ok(out.turns.count === 4940 || out.turns.length === 4940);
+  const { value } = await readWhole("turn:4940");
+  assert.equal(value.planner.prompt, "p4939");
 });
