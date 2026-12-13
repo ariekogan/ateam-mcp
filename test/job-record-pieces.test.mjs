@@ -177,8 +177,24 @@ test("include_agent asks for the runs; without it nothing changes; an agent part
   assert.deepEqual(value, RUN, "the run reads back whole");
 });
 
-test("a record Core could not read is said so in the index, not shown as no runs", async () => {
+test("a record Core could not read is said so everywhere, never shown as no runs", async () => {
   reply = { ...BIG, data: { ...BIG.data, agentRuns: null } };
   const out = await call({ include_agent: true });
   assert.match(out.agent_runs.unread, /could not read/);
+  const piece = await call({ part: "agent:1" });
+  assert.equal(piece.ok, false);
+  assert.match(piece.error, /could not read the agent record/, "not \"No part\"");
+  reply = { ok: true, success: true, data: { job: { id: "job_big" }, iterations: [{ index: 1 }], agentRuns: null } };
+  const small = await call({ include_agent: true });
+  assert.match(small.agent_runs_unread, /could not read/, "a small answer says it too");
+});
+
+test("the index always fits: a thousand agent runs are listed as a count", async () => {
+  const runs = Array.from({ length: 1000 }, (_, i) => ({ runId: `ar_${i}`, engine: "anthropic_agent", outcome: "ok", complete: true, missing: [], rows: [{ kind: "message", seq: 1 }] }));
+  reply = { ...BIG, data: { ...BIG.data, agentRuns: runs } };
+  const out = await call({ include_agent: true });
+  assert.equal(out.agent_runs.count, 1000);
+  assert.equal(out.parts.some((p) => p.part.startsWith("agent:")), false);
+  const { value } = await readWhole("agent:1000");
+  assert.equal(value.runId, "ar_999");
 });

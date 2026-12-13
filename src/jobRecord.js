@@ -63,7 +63,7 @@ export function jobRecordParts(detail) {
 /** A line per agent run: what it was and whether its record is whole (the run itself is part "agent:N"). */
 function agentSummary(detail) {
   const runs = detail?.data?.agentRuns;
-  if (runs === null) return { unread: "Core could not read the agent record just now: try again." };
+  if (runs === null) return { unread: AGENT_UNREAD };
   if (!Array.isArray(runs)) return null;
   return runs.map((r, i) => {
     const missing = Array.isArray(r?.missing) ? r.missing : [];
@@ -133,7 +133,9 @@ export function jobRecordIndex(detail, jobId) {
     index._note += ` The turns are many, so they are listed as numbers in "turns": read turn N as part:"turn:N".`;
   }
   if (!fits() && Array.isArray(index.agent_runs)) {
-    index.agent_runs = { count: index.agent_runs.length, note: "Many agent runs: read run N as part:\"agent:N\"; each says whether its record is whole." };
+    // Many agent runs: their parts are listed as a count too (read run N as part "agent:N").
+    index.parts = index.parts.filter((p) => !p.part.startsWith("agent:"));
+    index.agent_runs = { count: index.agent_runs.length, note: "Many agent runs: read run N (1 to count) as part:\"agent:N\"; each says whether its record is whole." };
   }
   return index;
 }
@@ -142,7 +144,10 @@ export function jobRecordIndex(detail, jobId) {
  * One piece of one part. Returns { ok:false, error } for an unknown part or a
  * bad offset; never a piece that would be cut by the answer cap.
  */
+export const AGENT_UNREAD = "Core could not read the agent record just now: try again.";
+
 export function jobRecordPiece(detail, jobId, part, offset = 0) {
+  if (part.startsWith("agent:") && detail?.data?.agentRuns === null) return { ok: false, error: AGENT_UNREAD };
   let value;
   if (part === "all") value = detail;
   else {

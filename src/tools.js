@@ -173,7 +173,7 @@ import {
 import { WAITING_ON_THE_USER, PLAY_THE_PERSON, TEST_CONNECTOR_NEVER } from "./humanStep.js";
 import { apiPath, pathSeg, rawQuery } from "./pathParam.js";
 import { lineWindow, findLines } from "./textWindow.js";
-import { jobRecordIndex, jobRecordPiece, FITS as JOB_RECORD_FITS } from "./jobRecord.js";
+import { jobRecordIndex, jobRecordPiece, FITS as JOB_RECORD_FITS, AGENT_UNREAD } from "./jobRecord.js";
 import { createHash, randomUUID } from "node:crypto";
 
 // Where a connector's data goes and who is calling — the Builder's ONE
@@ -7708,7 +7708,10 @@ export const handlers = {
     // parts, and `part` + `offset` read any part, or all of it, in pieces.
     if (!job_id || !answer?.data || answer.success === false) return answer;
     if (part != null) return jobRecordPiece(answer, job_id, String(part), offset ?? 0);
-    if (JSON.stringify(answer, null, 2).length <= JOB_RECORD_FITS) return answer;
+    if (JSON.stringify(answer, null, 2).length <= JOB_RECORD_FITS) {
+      // Asked for the agent runs and Core could not read them: say so, never an answer that reads as "no runs".
+      return answer.data.agentRuns === null ? { ...answer, agent_runs_unread: AGENT_UNREAD } : answer;
+    }
     return jobRecordIndex(answer, job_id);
   },
 
