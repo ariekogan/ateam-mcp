@@ -97,6 +97,14 @@ function partNames(parts) {
     ...(agents.length ? [`agent:N for N in ${numberRanges(agents).join(", ")}`] : [])].join("; ");
 }
 
+/** Which model answered each planner call (Core's job.record.models, G4): the counts, and at most 10 of its notes. */
+function modelsSummary(m) {
+  if (!m || typeof m !== "object") return m ?? null;
+  const notes = Array.isArray(m.notes) ? m.notes : [];
+  return { receipts: m.receipts, servedAsAsked: m.servedAsAsked, otherModel: m.otherModel, unproven: m.unproven, fallbacks: m.fallbacks,
+    notes: notes.slice(0, 10), ...(notes.length > 10 ? { notes_more: notes.length - 10 } : {}) };
+}
+
 /** A few words about the job, never its whole record (that is part "job"). */
 function jobSummary(job) {
   if (!job || typeof job !== "object") return null;
@@ -107,7 +115,8 @@ function jobSummary(job) {
     status: job.status ?? null,
     totalIterations: job.totalIterations ?? null,
     ...(r ? { record: { complete: r.complete, turns: r.turns, plannerCalls: r.plannerCalls,
-      missing: missing.slice(0, 10), ...(missing.length > 10 ? { missing_more: missing.length - 10 } : {}) } } : {}),
+      missing: missing.slice(0, 10), ...(missing.length > 10 ? { missing_more: missing.length - 10 } : {}),
+      ...(r.models !== undefined ? { models: modelsSummary(r.models) } : {}) } } : {}),
   };
 }
 
@@ -137,7 +146,8 @@ export function jobRecordIndex(detail, jobId) {
       `This job's record is ${whole.length.toLocaleString()} characters, more than one answer holds, so it comes in parts. ` +
       `Read a part with part:"<name>" (and offset from the previous piece's next_offset until it is null); concatenate the pieces' text, ` +
       `check sha256 (each piece carries its part's), then JSON.parse. part:"all" is Core's whole answer exactly as sent; part:"job" is the job's ` +
-      `whole record (job.record says whether the planner record is whole and what is missing). "turn:N" is planner turn N (its prompt and answer; ` +
+      `whole record (job.record says whether the planner record is whole and what is missing; job.record.models which model answered each planner call: ` +
+      `each turn's modelCall is that call's receipt: its id, the model asked, the server's own answer id and model, and any fallback). "turn:N" is planner turn N (its prompt and answer; ` +
       `plannerCalls when a turn asked the planner more than once). ` +
       (Array.isArray(detail?.data?.agentRuns) && detail.data.agentRuns.length
         ? `"agent:N" is the coding agent's run N, recorded whole: its first row (system prompt, tools, task), then each model call (input as sent, ` +
