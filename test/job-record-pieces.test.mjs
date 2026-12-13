@@ -215,3 +215,33 @@ test("the index always fits: thousands of turns AND a thousand agent runs; a tur
   const gone = await call({ part: "turn:2500" });
   assert.match(gone.error, /No part "turn:2500".*turn:N for N in 1-2499, 2501-4940; agent:N for N in 1-1000/);
 });
+
+test("the index says which model answered (G4): the counts and at most 10 notes", async () => {
+  const notes = Array.from({ length: 12 }, (_, i) => `Turn ${i + 1}: asked a, the server says b answered.`);
+  const job = { id: "job_big", totalIterations: 3, record: { complete: true, turns: 3, plannerCalls: 3, missing: [],
+    models: { receipts: 12, servedAsAsked: 0, otherModel: 12, unproven: 0, fallbacks: 0, notes } } };
+  reply = { ...BIG, data: { ...BIG.data, job } };
+  const out = await call({});
+  assert.deepEqual(out.job.record.models, { receipts: 12, servedAsAsked: 0, otherModel: 12, unproven: 0, fallbacks: 0, notes: notes.slice(0, 10), notes_more: 2 });
+  assert.match(out._note, /which model answered/);
+});
+
+test("an older Core that sends no models: the note does not promise them", async () => {
+  const job = { id: "job_big", totalIterations: 3, record: { complete: true, turns: 3, plannerCalls: 3, missing: [] } };
+  reply = { ...BIG, data: { ...BIG.data, job } };
+  const out = await call({});
+  assert.equal(out.job.record.models, undefined);
+  assert.doesNotMatch(out._note, /which model answered|modelCall/);
+});
+
+test("huge notes and missing items never push the index past one answer", async () => {
+  const long = "x".repeat(20_000);
+  const job = { id: "job_big", totalIterations: 3, record: { complete: false, turns: 3, plannerCalls: 3,
+    missing: Array.from({ length: 40 }, () => long),
+    models: { receipts: 12, servedAsAsked: 0, otherModel: 12, unproven: 0, fallbacks: 0, notes: Array.from({ length: 40 }, () => long) } } };
+  reply = { ...BIG, data: { ...BIG.data, job } };
+  const out = await call({});
+  assert.equal(out.scope, "job_record_index");
+  assert.ok(JSON.stringify(out, null, 2).length <= 45_000);
+  assert.equal(out.job.record.models.receipts, 12, "the counts stay");
+});
