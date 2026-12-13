@@ -73,6 +73,30 @@ function agentSummary(detail) {
   });
 }
 
+/** Whole numbers as their runs, in order: [1,2,3,5] -> ["1-3", "5"]. */
+export function numberRanges(nums) {
+  const sorted = [...new Set(nums.filter(Number.isInteger))].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i++) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    out.push(i === j ? String(sorted[i]) : `${sorted[i]}-${sorted[j]}`);
+    i = j;
+  }
+  return out;
+}
+
+/** The part names for an error: turns as ranges, so the list stays short however many turns there are. */
+function partNames(parts) {
+  const names = [...parts.keys()];
+  const turns = names.filter((n) => n.startsWith("turn:")).map((n) => Number(n.slice(5)));
+  const agents = names.filter((n) => n.startsWith("agent:")).map((n) => Number(n.slice(6)));
+  const rest = names.filter((n) => !n.startsWith("turn:") && !n.startsWith("agent:"));
+  return ["all", ...rest,
+    ...(turns.length ? [`turn:N for N in ${numberRanges(turns).join(", ")}`] : []),
+    ...(agents.length ? [`agent:N for N in ${numberRanges(agents).join(", ")}`] : [])].join("; ");
+}
+
 /** A few words about the job, never its whole record (that is part "job"). */
 function jobSummary(job) {
   if (!job || typeof job !== "object") return null;
@@ -138,10 +162,9 @@ export function jobRecordIndex(detail, jobId) {
     index.agent_runs = { count: index.agent_runs.length, note: "Many agent runs: read run N (1 to count) as part:\"agent:N\"; each says whether its record is whole." };
   }
   if (!fits() && Array.isArray(index.turns)) {
-    // Still too long: the turn numbers become their range (Core numbers turns 1, 2, 3, ...).
-    const t = index.turns;
-    index.turns = { count: t.length, first: t.length ? Math.min(...t) : null, last: t.length ? Math.max(...t) : null };
-    index._note += ` Too many for a list: "turns" gives their count and range; read any N in it.`;
+    // Still too long: the turn numbers become their runs ("1-2499", "2501-4940"): exact, so a turn not logged is never offered.
+    index.turns = { count: index.turns.length, ranges: numberRanges(index.turns) };
+    index._note += ` Too many for a list: "turns" gives them as ranges; every N in a range is a part.`;
   }
   return index;
 }
@@ -160,7 +183,7 @@ export function jobRecordPiece(detail, jobId, part, offset = 0) {
   else {
     const parts = jobRecordParts(detail);
     if (!parts.has(part)) {
-      return { ok: false, error: `No part "${part}" in job ${jobId}. Parts: all, ${[...parts.keys()].join(", ")}.` };
+      return { ok: false, error: `No part "${part}" in job ${jobId}. Parts: ${partNames(parts)}.` };
     }
     value = parts.get(part);
   }

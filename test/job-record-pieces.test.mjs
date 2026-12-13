@@ -106,7 +106,7 @@ test("an unknown part or a bad offset is named, not guessed", async () => {
   reply = BIG;
   const bad = await call({ part: "turn:9" });
   assert.equal(bad.ok, false);
-  assert.match(bad.error, /No part "turn:9".*turn:1, turn:2, turn:3/);
+  assert.match(bad.error, /No part "turn:9".*turn:N for N in 1-3/);
   for (const offset of [10_000_000, -1, 1.5, "abc"]) {
     const off = await call({ part: "job", offset });
     assert.equal(off.ok, false, `offset ${offset} refused`);
@@ -203,13 +203,15 @@ test("the index always fits: a thousand agent runs are listed as a count", async
   assert.equal(value.runId, "ar_999");
 });
 
-test("the index always fits: thousands of turns AND a thousand agent runs", async () => {
-  const iterations = Array.from({ length: 4940 }, (_, i) => ({ index: i + 1, planner: { prompt: `p${i}` } }));
+test("the index always fits: thousands of turns AND a thousand agent runs; a turn not logged is never offered", async () => {
+  const iterations = Array.from({ length: 4940 }, (_, i) => ({ index: i + 1, planner: { prompt: `p${i}` } })).filter((it) => it.index !== 2500);
   const runs = Array.from({ length: 1000 }, (_, i) => ({ runId: `ar_${i}`, complete: true, missing: [], rows: [] }));
   reply = { ok: true, success: true, data: { job: { id: "job_big" }, iterations, agentRuns: runs } };
   const out = await call({ include_agent: true });
   assert.equal(out.agent_runs.count, 1000);
-  assert.ok(out.turns.count === 4940 || out.turns.length === 4940);
+  assert.deepEqual(out.turns, { count: 4939, ranges: ["1-2499", "2501-4940"] });
   const { value } = await readWhole("turn:4940");
   assert.equal(value.planner.prompt, "p4939");
+  const gone = await call({ part: "turn:2500" });
+  assert.match(gone.error, /No part "turn:2500".*turn:N for N in 1-2499, 2501-4940; agent:N for N in 1-1000/);
 });
