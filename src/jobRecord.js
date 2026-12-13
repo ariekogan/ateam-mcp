@@ -54,7 +54,23 @@ export function jobRecordParts(detail) {
   }
   const first = iterations[0] || {};
   for (const k of shared) parts.set(k, first[k]);
+  // The coding agent's runs (asked with include_agent): one part per run, "agent:1" first.
+  const runs = Array.isArray(data.agentRuns) ? data.agentRuns : [];
+  runs.forEach((run, i) => parts.set(`agent:${i + 1}`, run));
   return parts;
+}
+
+/** A line per agent run: what it was and whether its record is whole (the run itself is part "agent:N"). */
+function agentSummary(detail) {
+  const runs = detail?.data?.agentRuns;
+  if (runs === null) return { unread: "Core could not read the agent record just now: try again." };
+  if (!Array.isArray(runs)) return null;
+  return runs.map((r, i) => {
+    const missing = Array.isArray(r?.missing) ? r.missing : [];
+    return { part: `agent:${i + 1}`, engine: r?.engine ?? null, model: r?.model ?? null, outcome: r?.outcome ?? null,
+      complete: r?.complete ?? null, rows: Array.isArray(r?.rows) ? r.rows.length : null,
+      missing: missing.slice(0, 5), ...(missing.length > 5 ? { missing_more: missing.length - 5 } : {}) };
+  });
 }
 
 /** A few words about the job, never its whole record (that is part "job"). */
@@ -91,6 +107,7 @@ export function jobRecordIndex(detail, jobId) {
     job_id: jobId,
     job: jobSummary(detail?.data?.job),
     whole: { part: "all", chars: whole.length, sha256: sha256(whole) },
+    ...(agentSummary(detail) ? { agent_runs: agentSummary(detail) } : {}),
     parts: listed,
     _note:
       `This job's record is ${whole.length.toLocaleString()} characters, more than one answer holds, so it comes in parts. ` +
@@ -98,6 +115,12 @@ export function jobRecordIndex(detail, jobId) {
       `check sha256 (each piece carries its part's), then JSON.parse. part:"all" is Core's whole answer exactly as sent; part:"job" is the job's ` +
       `whole record (job.record says whether the planner record is whole and what is missing). "turn:N" is planner turn N (its prompt and answer; ` +
       `plannerCalls when a turn asked the planner more than once). ` +
+      (Array.isArray(detail?.data?.agentRuns) && detail.data.agentRuns.length
+        ? `"agent:N" is the coding agent's run N, recorded whole: its first row (system prompt, tools, task), then each model call (input as sent, ` +
+          `"delta" = only the items added since the previous call's input, from item "from"; output; usage) or each SDK message in order, ` +
+          `tool results included, and how it ended (agent_runs says whether each run's record is whole and what is missing; ` +
+          `part:"all" holds the runs only when include_agent:true is passed with it again). `
+        : "") +
       (shared.length ? `${shared.join(", ")}: the same in every turn of Core's answer, so here each is one part, not repeated in the turns. ` : "") +
       `A job still running can change between two pieces: if the SHA-256 does not match, read the part again from offset 0.`,
   };
@@ -108,6 +131,9 @@ export function jobRecordIndex(detail, jobId) {
     index.parts = listed.filter((p) => !p.part.startsWith("turn:")).map(({ part, chars }) => ({ part, chars }));
     index.turns = turns;
     index._note += ` The turns are many, so they are listed as numbers in "turns": read turn N as part:"turn:N".`;
+  }
+  if (!fits() && Array.isArray(index.agent_runs)) {
+    index.agent_runs = { count: index.agent_runs.length, note: "Many agent runs: read run N as part:\"agent:N\"; each says whether its record is whole." };
   }
   return index;
 }

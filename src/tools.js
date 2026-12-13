@@ -3069,6 +3069,10 @@ export const tools = [
           type: "number",
           description: "With part: where the piece starts (0 first, then the previous piece's next_offset until it is null). Concatenate the pieces' text, check sha256, then JSON.parse.",
         },
+        include_agent: {
+          type: "boolean",
+          description: "With job_id: also the job's coding-agent runs (sys.runCodingAgent / an agent_sdk step), each recorded whole: system prompt, tools, every model call's input and output (or every SDK message), tool results, and how it ended. Large, so only when asked; each run is part \"agent:N\".",
+        },
       },
       required: ["solution_id"],
     },
@@ -7654,7 +7658,7 @@ export const handlers = {
 
   // ─── Developer Tools ────────────────────────────────────────────
 
-  ateam_get_execution_logs: async ({ solution_id, skill_id, job_id, chain_id, limit, part, offset }, sid) => {
+  ateam_get_execution_logs: async ({ solution_id, skill_id, job_id, chain_id, limit, part, offset, include_agent }, sid) => {
     // A CHAIN IS NOT A JOB — DO NOT RESOLVE ONE DOWN TO THE OTHER.
     //
     // Callers hold a chain id (ateam_conversation returns chain_id;
@@ -7691,6 +7695,8 @@ export const handlers = {
     const qs = new URLSearchParams();
     if (skill_id) qs.set("skill_id", skill_id);
     if (job_id) qs.set("job_id", job_id);
+    // An agent run's part ("agent:N") is read with the runs asked for, whether or not include_agent is repeated.
+    if (job_id && (include_agent === true || String(part ?? "").startsWith("agent:"))) qs.set("include", "agent");
     // actor_id is NOT set here. It rides X-ADAS-ACTOR-ID for every tool, from
     // the session (api.js headers/touchSession) — this tool having its own
     // private path was how the other five ended up with none at all.

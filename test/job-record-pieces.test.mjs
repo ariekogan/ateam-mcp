@@ -15,10 +15,12 @@ import { handleToolCall } from "../src/tools.js";
 
 const SID = "sess-job-record";
 let reply = null;
+let lastUrl = null;
 let server;
 
 before(async () => {
   server = createServer((req, res) => {
+    lastUrl = req.url;
     req.on("data", () => {});
     req.on("end", () => {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -147,4 +149,36 @@ test("the index always fits: thousands of turns are listed as numbers", async ()
   assert.equal(out.turns.length, 3000);
   const { value } = await readWhole("turn:2999");
   assert.equal(value.planner.prompt, "p2998");
+});
+
+// ── The coding agent's runs (AI Genome Lab G2): asked with include_agent, one part per run ──
+const RUN = {
+  runId: "ar_1", engine: "anthropic_agent", model: "claude-test", outcome: "max_turns", complete: false,
+  missing: ["No end row: the run is still going, or the server stopped during it."],
+  head: { kind: "run", system: "S", tools: ["Read"], prompt: "build it" },
+  rows: Array.from({ length: 40 }, (_, i) => ({ kind: "message", seq: i + 1, type: i % 2 ? "user" : "assistant", message: { content: prompt(i).slice(0, 4000) } })),
+};
+const WITH_AGENT = { ...BIG, data: { ...BIG.data, agentRuns: [RUN] } };
+const includeOf = () => new URL(lastUrl, "http://x").searchParams.get("include");
+
+test("include_agent asks for the runs; without it nothing changes; an agent part asks for them by itself", async () => {
+  reply = BIG;
+  await call({});
+  assert.equal(includeOf(), null, "not asked unless wanted");
+  reply = WITH_AGENT;
+  const out = await call({ include_agent: true });
+  assert.equal(includeOf(), "agent");
+  assert.equal(out.scope, "job_record_index");
+  assert.deepEqual(out.agent_runs, [{ part: "agent:1", engine: "anthropic_agent", model: "claude-test", outcome: "max_turns", complete: false, rows: 40, missing: RUN.missing }]);
+  assert.ok(out.parts.some((p) => p.part === "agent:1"));
+  assert.match(out._note, /"agent:N" is the coding agent's run N/);
+  const { value } = await readWhole("agent:1");
+  assert.equal(includeOf(), "agent", "reading an agent part asks Core for the runs even without include_agent");
+  assert.deepEqual(value, RUN, "the run reads back whole");
+});
+
+test("a record Core could not read is said so in the index, not shown as no runs", async () => {
+  reply = { ...BIG, data: { ...BIG.data, agentRuns: null } };
+  const out = await call({ include_agent: true });
+  assert.match(out.agent_runs.unread, /could not read/);
 });
