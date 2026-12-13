@@ -79,7 +79,7 @@ test("a big detail is an index of its parts, each with size and SHA-256", async 
   assert.deepEqual(out.parts.map((p) => p.part), ["job", "turn:1", "turn:2", "turn:3", "execution", "scratchpads", "contextBlocks", "finalization", "logs"]);
   assert.equal(out.whole.part, "all");
   assert.equal(out.whole.chars, JSON.stringify(BIG).length);
-  assert.match(out._note, /each is one part/);
+  assert.match(out._note, /execution, scratchpads, contextBlocks, finalization, logs: the same in every turn/);
 });
 
 test("every turn reads back whole, exactly, in pieces under the cap", async () => {
@@ -105,8 +105,10 @@ test("an unknown part or a bad offset is named, not guessed", async () => {
   const bad = await call({ part: "turn:9" });
   assert.equal(bad.ok, false);
   assert.match(bad.error, /No part "turn:9".*turn:1, turn:2, turn:3/);
-  const off = await call({ part: "job", offset: 10_000_000 });
-  assert.equal(off.ok, false);
+  for (const offset of [10_000_000, -1, 1.5, "abc"]) {
+    const off = await call({ part: "job", offset });
+    assert.equal(off.ok, false, `offset ${offset} refused`);
+  }
 });
 
 test("part without job_id is refused with the reason", async () => {
@@ -114,4 +116,13 @@ test("part without job_id is refused with the reason", async () => {
   const out = JSON.parse(res.content[0].text);
   assert.equal(out.ok, false);
   assert.match(out.error, /pass job_id/);
+});
+
+test("a view that differs per turn stays inside each turn (Core sends each turn its own tool calls)", async () => {
+  const its = BIG.data.iterations.map((it, i) => ({ ...it, execution: { steps: [{ tool: `t${i}` }] } }));
+  reply = { ...BIG, data: { ...BIG.data, iterations: its } };
+  const out = await call({});
+  assert.equal(out.parts.some((p) => p.part === "execution"), false);
+  const { value } = await readWhole("turn:2");
+  assert.deepEqual(value.execution, { steps: [{ tool: "t1" }] });
 });

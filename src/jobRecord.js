@@ -29,36 +29,39 @@ const JOB_LEVEL = ["execution", "scratchpads", "contextBlocks", "finalization", 
 
 const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
+/**
+ * The views that are the same in every turn of this answer: each is sent once,
+ * as its own part. A view that differs between turns (Core sends each turn its
+ * own tool calls in "execution") stays inside each turn.
+ */
+export function sharedViews(detail) {
+  const its = detail?.data?.iterations || [];
+  if (its.length === 0) return [];
+  return JOB_LEVEL.filter((k) => k in (its[0] || {}) && its.every((it) => JSON.stringify(it?.[k]) === JSON.stringify(its[0][k])));
+}
+
 /** The detail's parts, in reading order: name -> value. */
 export function jobRecordParts(detail) {
   const data = detail?.data || {};
   const iterations = Array.isArray(data.iterations) ? data.iterations : [];
+  const shared = sharedViews(detail);
   const parts = new Map();
   parts.set("job", data.job ?? null);
   for (const it of iterations) {
     const turn = {};
-    for (const [k, v] of Object.entries(it || {})) if (!JOB_LEVEL.includes(k)) turn[k] = v;
+    for (const [k, v] of Object.entries(it || {})) if (!shared.includes(k)) turn[k] = v;
     parts.set(`turn:${it?.index}`, turn);
   }
   const first = iterations[0] || {};
-  for (const k of JOB_LEVEL) if (k in first) parts.set(k, first[k]);
+  for (const k of shared) parts.set(k, first[k]);
   return parts;
-}
-
-/** True when Core's job-level views really are the same in every turn (then each is sent once). */
-export function jobLevelSame(detail) {
-  const its = detail?.data?.iterations || [];
-  return JOB_LEVEL.every((k) => {
-    const first = JSON.stringify(its[0]?.[k]);
-    return its.every((it) => JSON.stringify(it?.[k]) === first);
-  });
 }
 
 /** The index answered for a detail too big for one answer. */
 export function jobRecordIndex(detail, jobId) {
   const whole = JSON.stringify(detail);
   const parts = jobRecordParts(detail);
-  const same = jobLevelSame(detail);
+  const shared = sharedViews(detail);
   return {
     ok: true,
     scope: "job_record_index",
@@ -74,9 +77,8 @@ export function jobRecordIndex(detail, jobId) {
       `Read a part with part:"<name>" (and offset from the previous piece's next_offset until it is null); concatenate the pieces' text, ` +
       `check sha256, then JSON.parse. part:"all" is Core's whole answer exactly as sent. "turn:N" is planner turn N (its prompt and answer; ` +
       `plannerCalls when a turn asked the planner more than once). ` +
-      (same
-        ? `execution, scratchpads, contextBlocks, finalization and logs are the job's own views, which Core repeats in every turn: here each is one part.`
-        : `Core's job-level views differ between turns in this answer, so each turn's own copy is in part "all".`) +
+      (shared.length ? `${shared.join(", ")}: the same in every turn of Core's answer, so here each is one part, not repeated in the turns. ` : "") +
+      `A job still running can change between two pieces: if the SHA-256 does not match, read the part again from offset 0.` +
       (detail?.data?.job?.record ? ` job.record says whether the planner record is whole and what is missing.` : ""),
   };
 }
@@ -96,7 +98,7 @@ export function jobRecordPiece(detail, jobId, part, offset = 0) {
     value = parts.get(part);
   }
   const text = JSON.stringify(value);
-  const start = Number(offset) || 0;
+  const start = offset == null || offset === "" ? 0 : Number(offset);
   if (!Number.isInteger(start) || start < 0 || start > text.length) {
     return { ok: false, error: `offset must be a whole number from 0 to ${text.length} for part "${part}".` };
   }
