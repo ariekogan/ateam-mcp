@@ -1,0 +1,125 @@
+// src/jobRecord.js
+//
+// ONE JOB'S WHOLE RECORD, IN PIECES THAT FIT.
+//
+// ateam_get_execution_logs with a job_id returns Core's job detail: the job,
+// and per planner turn the planner's prompt and answer, plus job-level views
+// (the job's whole tool history, its scratchpads, …) that Core repeats inside
+// every turn. One planner prompt is often 40 000+ characters, so a real run's
+// detail is far over this server's 50 000-character answer cap, and
+// formatResult cut it: "Response truncated from 57,027 chars" (prod, AGL,
+// job_6q3mu7rw, 2026-12-12). Nobody could read a run whole.
+//
+// So a detail that does not fit is answered with an INDEX of its parts, each
+// with its size and SHA-256; and any part (or the whole detail, part "all") is
+// read in pieces by `offset`. Concatenate the pieces' `text`, check the
+// SHA-256, JSON.parse: that is the part, exactly as Core sent it. Read-only;
+// the same request as before (same person and workspace checks), cut here
+// instead of losing the end.
+
+import { createHash } from "node:crypto";
+
+/** A piece's text stays well under the 50 000 cap after JSON escaping. */
+const PIECE_BUDGET = 40_000;
+/** The answer for a detail that fits is the detail itself (as before). */
+export const FITS = 45_000;
+
+/** The job-level views Core repeats inside every turn: one part each, sent once. */
+const JOB_LEVEL = ["execution", "scratchpads", "contextBlocks", "finalization", "logs"];
+
+const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+/** The detail's parts, in reading order: name -> value. */
+export function jobRecordParts(detail) {
+  const data = detail?.data || {};
+  const iterations = Array.isArray(data.iterations) ? data.iterations : [];
+  const parts = new Map();
+  parts.set("job", data.job ?? null);
+  for (const it of iterations) {
+    const turn = {};
+    for (const [k, v] of Object.entries(it || {})) if (!JOB_LEVEL.includes(k)) turn[k] = v;
+    parts.set(`turn:${it?.index}`, turn);
+  }
+  const first = iterations[0] || {};
+  for (const k of JOB_LEVEL) if (k in first) parts.set(k, first[k]);
+  return parts;
+}
+
+/** True when Core's job-level views really are the same in every turn (then each is sent once). */
+export function jobLevelSame(detail) {
+  const its = detail?.data?.iterations || [];
+  return JOB_LEVEL.every((k) => {
+    const first = JSON.stringify(its[0]?.[k]);
+    return its.every((it) => JSON.stringify(it?.[k]) === first);
+  });
+}
+
+/** The index answered for a detail too big for one answer. */
+export function jobRecordIndex(detail, jobId) {
+  const whole = JSON.stringify(detail);
+  const parts = jobRecordParts(detail);
+  const same = jobLevelSame(detail);
+  return {
+    ok: true,
+    scope: "job_record_index",
+    job_id: jobId,
+    job: detail?.data?.job ?? null,
+    whole: { part: "all", chars: whole.length, sha256: sha256(whole) },
+    parts: [...parts].map(([part, value]) => {
+      const text = JSON.stringify(value);
+      return { part, chars: text.length, sha256: sha256(text) };
+    }),
+    _note:
+      `This job's record is ${whole.length.toLocaleString()} characters, more than one answer holds, so it comes in parts. ` +
+      `Read a part with part:"<name>" (and offset from the previous piece's next_offset until it is null); concatenate the pieces' text, ` +
+      `check sha256, then JSON.parse. part:"all" is Core's whole answer exactly as sent. "turn:N" is planner turn N (its prompt and answer; ` +
+      `plannerCalls when a turn asked the planner more than once). ` +
+      (same
+        ? `execution, scratchpads, contextBlocks, finalization and logs are the job's own views, which Core repeats in every turn: here each is one part.`
+        : `Core's job-level views differ between turns in this answer, so each turn's own copy is in part "all".`) +
+      (detail?.data?.job?.record ? ` job.record says whether the planner record is whole and what is missing.` : ""),
+  };
+}
+
+/**
+ * One piece of one part. Returns { ok:false, error } for an unknown part or a
+ * bad offset; never a piece that would be cut by the answer cap.
+ */
+export function jobRecordPiece(detail, jobId, part, offset = 0) {
+  let value;
+  if (part === "all") value = detail;
+  else {
+    const parts = jobRecordParts(detail);
+    if (!parts.has(part)) {
+      return { ok: false, error: `No part "${part}" in job ${jobId}. Parts: all, ${[...parts.keys()].join(", ")}.` };
+    }
+    value = parts.get(part);
+  }
+  const text = JSON.stringify(value);
+  const start = Number(offset) || 0;
+  if (!Number.isInteger(start) || start < 0 || start > text.length) {
+    return { ok: false, error: `offset must be a whole number from 0 to ${text.length} for part "${part}".` };
+  }
+  let end = Math.min(text.length, start + PIECE_BUDGET);
+  // Escaping (quotes, backslashes, newlines, control characters) can grow a
+  // piece in the answer: shrink until its escaped form fits the budget.
+  while (end > start && JSON.stringify(text.slice(start, end)).length > PIECE_BUDGET) {
+    end = start + Math.floor((end - start) * 0.8);
+  }
+  // Never end between the two halves of a surrogate pair.
+  if (end < text.length && end > start) {
+    const c = text.charCodeAt(end - 1);
+    if (c >= 0xd800 && c <= 0xdbff) end -= 1;
+  }
+  return {
+    ok: true,
+    scope: "job_record_piece",
+    job_id: jobId,
+    part,
+    total_chars: text.length,
+    sha256: sha256(text),
+    offset: start,
+    next_offset: end < text.length ? end : null,
+    text: text.slice(start, end),
+  };
+}

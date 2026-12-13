@@ -173,6 +173,7 @@ import {
 import { WAITING_ON_THE_USER, PLAY_THE_PERSON, TEST_CONNECTOR_NEVER } from "./humanStep.js";
 import { apiPath, pathSeg, rawQuery } from "./pathParam.js";
 import { lineWindow, findLines } from "./textWindow.js";
+import { jobRecordIndex, jobRecordPiece, FITS as JOB_RECORD_FITS } from "./jobRecord.js";
 import { createHash, randomUUID } from "node:crypto";
 
 // Where a connector's data goes and who is calling — the Builder's ONE
@@ -3059,6 +3060,14 @@ export const tools = [
         limit: {
           type: "number",
           description: "Max jobs to return (default: 10, max: 50)",
+        },
+        part: {
+          type: "string",
+          description: "With job_id: read one part of the job's record whole, in pieces. A record too big for one answer comes back as an index of its parts (job, turn:1, turn:2, …, execution, scratchpads, contextBlocks, finalization, logs; \"all\" = Core's whole answer exactly as sent), each with its size and SHA-256. Pass the part name here, then offset.",
+        },
+        offset: {
+          type: "number",
+          description: "With part: where the piece starts (0 first, then the previous piece's next_offset until it is null). Concatenate the pieces' text, check sha256, then JSON.parse.",
         },
       },
       required: ["solution_id"],
@@ -7645,7 +7654,7 @@ export const handlers = {
 
   // ─── Developer Tools ────────────────────────────────────────────
 
-  ateam_get_execution_logs: async ({ solution_id, skill_id, job_id, chain_id, limit }, sid) => {
+  ateam_get_execution_logs: async ({ solution_id, skill_id, job_id, chain_id, limit, part, offset }, sid) => {
     // A CHAIN IS NOT A JOB — DO NOT RESOLVE ONE DOWN TO THE OTHER.
     //
     // Callers hold a chain id (ateam_conversation returns chain_id;
@@ -7659,6 +7668,10 @@ export const handlers = {
     //
     // So a chain id goes to the CHAIN endpoint, which returns every job and every
     // step across the whole tree — the actual "what ran". (2026-08-22.)
+    if (part != null && !job_id) {
+      return { ok: false, error: "part reads one job's record: pass job_id with it (a chain's jobs each have their own record)." };
+    }
+
     if (!job_id && chain_id) {
       const chain = await get(apiPath`/deploy/jobs/${chain_id}/chain`, sid);
       const { jobs, steps } = chainTreeOf(chain);
@@ -7683,7 +7696,14 @@ export const handlers = {
     // private path was how the other five ended up with none at all.
     if (limit) qs.set("limit", String(limit));
     const qsStr = qs.toString() ? `?${qs}` : "";
-    return get(apiPath`/deploy/solutions/${solution_id}/logs${rawQuery(qsStr)}`, sid);
+    const answer = await get(apiPath`/deploy/solutions/${solution_id}/logs${rawQuery(qsStr)}`, sid);
+    // ONE JOB'S RECORD, WHOLE (src/jobRecord.js). A detail too big for one
+    // answer used to be cut at 50 000 characters; now it is an index of its
+    // parts, and `part` + `offset` read any part, or all of it, in pieces.
+    if (!job_id || !answer?.data || answer.success === false) return answer;
+    if (part != null) return jobRecordPiece(answer, job_id, String(part), offset ?? 0);
+    if (JSON.stringify(answer, null, 2).length <= JOB_RECORD_FITS) return answer;
+    return jobRecordIndex(answer, job_id);
   },
 
   ateam_conversation: async ({ solution_id, message, actor_id, as_persona, as_me, attachments, wait, timeout_ms }, sid) => {

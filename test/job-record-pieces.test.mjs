@@ -1,0 +1,117 @@
+// ateam_get_execution_logs with a job_id: a record too big for one answer is
+// read WHOLE, in pieces, never cut.
+//
+// Before: the detail went through formatResult's 50 000-character cap and came
+// back "Response truncated from 57,027 chars" (prod, AGL, job_6q3mu7rw,
+// 2026-12-12); one planner prompt alone is ~42 000 characters.
+// Behavioural: the real dispatcher against a local server playing the Builder.
+// Run: node --test test/job-record-pieces.test.mjs
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { createHash } from "node:crypto";
+import { setSessionCredentials } from "../src/api.js";
+import { handleToolCall } from "../src/tools.js";
+
+const SID = "sess-job-record";
+let reply = null;
+let server;
+
+before(async () => {
+  server = createServer((req, res) => {
+    req.on("data", () => {});
+    req.on("end", () => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(reply));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  setSessionCredentials(SID, {
+    apiKey: "adas_tenanta_00000000000000000000000000000000",
+    apiUrl: `http://127.0.0.1:${server.address().port}`,
+    explicit: true,
+  });
+});
+after(() => server.close());
+
+const call = async (args) => {
+  const res = await handleToolCall("ateam_get_execution_logs", { solution_id: "sol", job_id: "job_big", ...args }, SID);
+  const text = res.content[0].text;
+  assert.doesNotMatch(text, /Response truncated/, "no answer is cut");
+  assert.ok(text.length <= 50_000, `an answer fits the cap (${text.length})`);
+  return JSON.parse(text);
+};
+
+// A prompt full of what escaping grows: quotes, backslashes, newlines, Hebrew, emoji.
+const prompt = (n) => `# Planner turn ${n}\n` + `"quoted" \\path\\ line\nשלום 🙂 `.repeat(1400);
+const shared = { execution: { toolHistory: [{ tool: "x", args: { q: "a".repeat(9000) }, result: { ok: true } }] }, scratchpads: [], contextBlocks: [], finalization: null, logs: [] };
+const BIG = {
+  ok: true, success: true,
+  data: {
+    job: { id: "job_big", totalIterations: 3, record: { complete: true, turns: 3, plannerCalls: 3, missing: [] } },
+    iterations: [1, 2, 3].map((i) => ({ id: `job_big_iter_${i}`, index: i, plannerIter: i - 1, planner: { prompt: prompt(i), plan: [], reasoning: `answer ${i}` }, ...shared })),
+  },
+};
+
+const readWhole = async (part) => {
+  let offset = 0, text = "", sha = null, total = null, pieces = 0;
+  while (offset !== null) {
+    const p = await call({ part, offset });
+    assert.equal(p.ok, true);
+    text += p.text; sha = p.sha256; total = p.total_chars; offset = p.next_offset; pieces++;
+    assert.ok(pieces < 50, "pieces end");
+  }
+  assert.equal(text.length, total);
+  assert.equal(createHash("sha256").update(text, "utf8").digest("hex"), sha, "the SHA-256 matches");
+  return { value: JSON.parse(text), pieces };
+};
+
+test("a small detail comes back as it always did", async () => {
+  reply = { ok: true, success: true, data: { job: { id: "job_big", totalIterations: 1 }, iterations: [{ index: 1, planner: { prompt: "p" } }] } };
+  const out = await call({});
+  assert.equal(out.data.iterations[0].planner.prompt, "p");
+});
+
+test("a big detail is an index of its parts, each with size and SHA-256", async () => {
+  reply = BIG;
+  const out = await call({});
+  assert.equal(out.scope, "job_record_index");
+  assert.deepEqual(out.parts.map((p) => p.part), ["job", "turn:1", "turn:2", "turn:3", "execution", "scratchpads", "contextBlocks", "finalization", "logs"]);
+  assert.equal(out.whole.part, "all");
+  assert.equal(out.whole.chars, JSON.stringify(BIG).length);
+  assert.match(out._note, /each is one part/);
+});
+
+test("every turn reads back whole, exactly, in pieces under the cap", async () => {
+  reply = BIG;
+  for (const i of [1, 2, 3]) {
+    const { value, pieces } = await readWhole(`turn:${i}`);
+    assert.ok(pieces >= 2, "a 42k-char prompt with escapes takes more than one piece");
+    assert.equal(value.planner.prompt, prompt(i));
+    assert.equal("execution" in value, false, "job-level views are not repeated in a turn");
+  }
+  const { value: execution } = await readWhole("execution");
+  assert.deepEqual(execution, shared.execution);
+});
+
+test("part all is Core's whole answer exactly as sent", async () => {
+  reply = BIG;
+  const { value } = await readWhole("all");
+  assert.deepEqual(value, BIG);
+});
+
+test("an unknown part or a bad offset is named, not guessed", async () => {
+  reply = BIG;
+  const bad = await call({ part: "turn:9" });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /No part "turn:9".*turn:1, turn:2, turn:3/);
+  const off = await call({ part: "job", offset: 10_000_000 });
+  assert.equal(off.ok, false);
+});
+
+test("part without job_id is refused with the reason", async () => {
+  const res = await handleToolCall("ateam_get_execution_logs", { solution_id: "sol", chain_id: "job_c", part: "all" }, SID);
+  const out = JSON.parse(res.content[0].text);
+  assert.equal(out.ok, false);
+  assert.match(out.error, /pass job_id/);
+});
