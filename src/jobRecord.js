@@ -54,7 +54,47 @@ export function jobRecordParts(detail) {
   }
   const first = iterations[0] || {};
   for (const k of shared) parts.set(k, first[k]);
+  // The coding agent's runs (asked with include_agent): one part per run, "agent:1" first.
+  const runs = Array.isArray(data.agentRuns) ? data.agentRuns : [];
+  runs.forEach((run, i) => parts.set(`agent:${i + 1}`, run));
   return parts;
+}
+
+/** A line per agent run: what it was and whether its record is whole (the run itself is part "agent:N"). */
+function agentSummary(detail) {
+  const runs = detail?.data?.agentRuns;
+  if (runs === null) return { unread: AGENT_UNREAD };
+  if (!Array.isArray(runs)) return null;
+  return runs.map((r, i) => {
+    const missing = Array.isArray(r?.missing) ? r.missing : [];
+    return { part: `agent:${i + 1}`, engine: r?.engine ?? null, model: r?.model ?? null, outcome: r?.outcome ?? null,
+      complete: r?.complete ?? null, rows: Array.isArray(r?.rows) ? r.rows.length : null,
+      missing: missing.slice(0, 5), ...(missing.length > 5 ? { missing_more: missing.length - 5 } : {}) };
+  });
+}
+
+/** Whole numbers as their runs, in order: [1,2,3,5] -> ["1-3", "5"]. */
+export function numberRanges(nums) {
+  const sorted = [...new Set(nums.filter(Number.isInteger))].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i++) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    out.push(i === j ? String(sorted[i]) : `${sorted[i]}-${sorted[j]}`);
+    i = j;
+  }
+  return out;
+}
+
+/** The part names for an error: turns as ranges, so the list stays short however many turns there are. */
+function partNames(parts) {
+  const names = [...parts.keys()];
+  const turns = names.filter((n) => n.startsWith("turn:")).map((n) => Number(n.slice(5)));
+  const agents = names.filter((n) => n.startsWith("agent:")).map((n) => Number(n.slice(6)));
+  const rest = names.filter((n) => !n.startsWith("turn:") && !n.startsWith("agent:"));
+  return ["all", ...rest,
+    ...(turns.length ? [`turn:N for N in ${numberRanges(turns).join(", ")}`] : []),
+    ...(agents.length ? [`agent:N for N in ${numberRanges(agents).join(", ")}`] : [])].join("; ");
 }
 
 /** A few words about the job, never its whole record (that is part "job"). */
@@ -91,6 +131,7 @@ export function jobRecordIndex(detail, jobId) {
     job_id: jobId,
     job: jobSummary(detail?.data?.job),
     whole: { part: "all", chars: whole.length, sha256: sha256(whole) },
+    ...(agentSummary(detail) ? { agent_runs: agentSummary(detail) } : {}),
     parts: listed,
     _note:
       `This job's record is ${whole.length.toLocaleString()} characters, more than one answer holds, so it comes in parts. ` +
@@ -98,6 +139,12 @@ export function jobRecordIndex(detail, jobId) {
       `check sha256 (each piece carries its part's), then JSON.parse. part:"all" is Core's whole answer exactly as sent; part:"job" is the job's ` +
       `whole record (job.record says whether the planner record is whole and what is missing). "turn:N" is planner turn N (its prompt and answer; ` +
       `plannerCalls when a turn asked the planner more than once). ` +
+      (Array.isArray(detail?.data?.agentRuns) && detail.data.agentRuns.length
+        ? `"agent:N" is the coding agent's run N, recorded whole: its first row (system prompt, tools, task), then each model call (input as sent, ` +
+          `"delta" = only the items added since the previous call's input, from item "from"; output; usage) or each SDK message in order, ` +
+          `tool results included, and how it ended (agent_runs says whether each run's record is whole and what is missing; ` +
+          `part:"all" holds the runs only when include_agent:true is passed with it again). `
+        : "") +
       (shared.length ? `${shared.join(", ")}: the same in every turn of Core's answer, so here each is one part, not repeated in the turns. ` : "") +
       `A job still running can change between two pieces: if the SHA-256 does not match, read the part again from offset 0.`,
   };
@@ -109,6 +156,16 @@ export function jobRecordIndex(detail, jobId) {
     index.turns = turns;
     index._note += ` The turns are many, so they are listed as numbers in "turns": read turn N as part:"turn:N".`;
   }
+  if (!fits() && Array.isArray(index.agent_runs)) {
+    // Many agent runs: their parts are listed as a count too (read run N as part "agent:N").
+    index.parts = index.parts.filter((p) => !p.part.startsWith("agent:"));
+    index.agent_runs = { count: index.agent_runs.length, note: "Many agent runs: read run N (1 to count) as part:\"agent:N\"; each says whether its record is whole." };
+  }
+  if (!fits() && Array.isArray(index.turns)) {
+    // Still too long: the turn numbers become their runs ("1-2499", "2501-4940"): exact, so a turn not logged is never offered.
+    index.turns = { count: index.turns.length, ranges: numberRanges(index.turns) };
+    index._note += ` Too many for a list: "turns" gives them as ranges; every N in a range is a part.`;
+  }
   return index;
 }
 
@@ -116,13 +173,17 @@ export function jobRecordIndex(detail, jobId) {
  * One piece of one part. Returns { ok:false, error } for an unknown part or a
  * bad offset; never a piece that would be cut by the answer cap.
  */
+export const AGENT_UNREAD = "Core could not read the agent record just now: try again.";
+
 export function jobRecordPiece(detail, jobId, part, offset = 0) {
+  const agentUnread = detail?.data?.agentRuns === null;
+  if (part.startsWith("agent:") && agentUnread) return { ok: false, error: AGENT_UNREAD };
   let value;
   if (part === "all") value = detail;
   else {
     const parts = jobRecordParts(detail);
     if (!parts.has(part)) {
-      return { ok: false, error: `No part "${part}" in job ${jobId}. Parts: all, ${[...parts.keys()].join(", ")}.` };
+      return { ok: false, error: `No part "${part}" in job ${jobId}. Parts: ${partNames(parts)}.` };
     }
     value = parts.get(part);
   }
@@ -151,6 +212,8 @@ export function jobRecordPiece(detail, jobId, part, offset = 0) {
     sha256: sha256(text),
     offset: start,
     next_offset: end < text.length ? end : null,
+    // The agent runs were asked for and Core could not read them: said on every piece, whatever the part.
+    ...(agentUnread ? { agent_runs_unread: AGENT_UNREAD } : {}),
     text: text.slice(start, end),
   };
 }
