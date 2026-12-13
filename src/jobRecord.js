@@ -57,30 +57,59 @@ export function jobRecordParts(detail) {
   return parts;
 }
 
-/** The index answered for a detail too big for one answer. */
+/** A few words about the job, never its whole record (that is part "job"). */
+function jobSummary(job) {
+  if (!job || typeof job !== "object") return null;
+  const r = job.record && typeof job.record === "object" ? job.record : null;
+  const missing = Array.isArray(r?.missing) ? r.missing : [];
+  return {
+    id: job.id ?? null,
+    status: job.status ?? null,
+    totalIterations: job.totalIterations ?? null,
+    ...(r ? { record: { complete: r.complete, turns: r.turns, plannerCalls: r.plannerCalls,
+      missing: missing.slice(0, 10), ...(missing.length > 10 ? { missing_more: missing.length - 10 } : {}) } } : {}),
+  };
+}
+
+/**
+ * The index answered for a detail too big for one answer. It always fits one
+ * answer: the job's whole record is part "job", not inlined here, and when
+ * the part list itself is long it drops per-part SHA-256 (each piece carries
+ * its part's), then lists the turns as numbers only.
+ */
 export function jobRecordIndex(detail, jobId) {
   const whole = JSON.stringify(detail);
   const parts = jobRecordParts(detail);
   const shared = sharedViews(detail);
-  return {
+  const listed = [...parts].map(([part, value]) => {
+    const text = JSON.stringify(value);
+    return { part, chars: text.length, sha256: sha256(text) };
+  });
+  const index = {
     ok: true,
     scope: "job_record_index",
     job_id: jobId,
-    job: detail?.data?.job ?? null,
+    job: jobSummary(detail?.data?.job),
     whole: { part: "all", chars: whole.length, sha256: sha256(whole) },
-    parts: [...parts].map(([part, value]) => {
-      const text = JSON.stringify(value);
-      return { part, chars: text.length, sha256: sha256(text) };
-    }),
+    parts: listed,
     _note:
       `This job's record is ${whole.length.toLocaleString()} characters, more than one answer holds, so it comes in parts. ` +
       `Read a part with part:"<name>" (and offset from the previous piece's next_offset until it is null); concatenate the pieces' text, ` +
-      `check sha256, then JSON.parse. part:"all" is Core's whole answer exactly as sent. "turn:N" is planner turn N (its prompt and answer; ` +
+      `check sha256 (each piece carries its part's), then JSON.parse. part:"all" is Core's whole answer exactly as sent; part:"job" is the job's ` +
+      `whole record (job.record says whether the planner record is whole and what is missing). "turn:N" is planner turn N (its prompt and answer; ` +
       `plannerCalls when a turn asked the planner more than once). ` +
       (shared.length ? `${shared.join(", ")}: the same in every turn of Core's answer, so here each is one part, not repeated in the turns. ` : "") +
-      `A job still running can change between two pieces: if the SHA-256 does not match, read the part again from offset 0.` +
-      (detail?.data?.job?.record ? ` job.record says whether the planner record is whole and what is missing.` : ""),
+      `A job still running can change between two pieces: if the SHA-256 does not match, read the part again from offset 0.`,
   };
+  const fits = () => JSON.stringify(index, null, 2).length <= FITS;
+  if (!fits()) index.parts = listed.map(({ part, chars }) => ({ part, chars }));
+  if (!fits()) {
+    const turns = listed.filter((p) => p.part.startsWith("turn:")).map((p) => Number(p.part.slice(5)));
+    index.parts = listed.filter((p) => !p.part.startsWith("turn:")).map(({ part, chars }) => ({ part, chars }));
+    index.turns = turns;
+    index._note += ` The turns are many, so they are listed as numbers in "turns": read turn N as part:"turn:N".`;
+  }
+  return index;
 }
 
 /**

@@ -126,3 +126,25 @@ test("a view that differs per turn stays inside each turn (Core sends each turn 
   const { value } = await readWhole("turn:2");
   assert.deepEqual(value.execution, { steps: [{ tool: "t1" }] });
 });
+
+test("the index always fits: a huge job record is part \"job\", not inlined", async () => {
+  const job = { id: "job_big", status: "completed", totalIterations: 1, result: "r".repeat(60_000),
+    record: { complete: false, turns: 1, plannerCalls: 1, missing: Array.from({ length: 40 }, (_, i) => `Turn ${i}: nothing logged.`) } };
+  reply = { ok: true, success: true, data: { job, iterations: [{ index: 1, planner: { prompt: "p".repeat(10_000) } }] } };
+  const out = await call({});
+  assert.equal(out.scope, "job_record_index");
+  assert.equal("result" in out.job, false);
+  assert.equal(out.job.record.missing.length, 10);
+  assert.equal(out.job.record.missing_more, 30);
+  const { value } = await readWhole("job");
+  assert.deepEqual(value, job);
+});
+
+test("the index always fits: thousands of turns are listed as numbers", async () => {
+  const iterations = Array.from({ length: 3000 }, (_, i) => ({ index: i + 1, planner: { prompt: `p${i}` } }));
+  reply = { ok: true, success: true, data: { job: { id: "job_big" }, iterations } };
+  const out = await call({});
+  assert.equal(out.turns.length, 3000);
+  const { value } = await readWhole("turn:2999");
+  assert.equal(value.planner.prompt, "p2998");
+});
