@@ -12,6 +12,7 @@
  * last skill) to support TTL-based cleanup and smarter UX.
  */
 
+import { followTestVersion, learnFromAnswer } from "./testVersionJobs.js";
 import { timingSafeEqual } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 // Signing in and switching workspace: ONE statement of the steps (formatError renders them).
@@ -1912,7 +1913,11 @@ async function request(method, path, body, sessionId, opts = {}) {
 }
 
 export async function get(path, sessionId, opts) {
-  return request("GET", path, undefined, sessionId, opts);
+  // A job that ran in the workspace's test version is read there (src/testVersionJobs.js).
+  const tv = followTestVersion(sessionId, path);
+  const answer = await request("GET", tv.path, undefined, sessionId, opts);
+  if (tv.followed) learnFromAnswer(sessionId, answer);
+  return answer;
 }
 
 export async function post(path, body, sessionId, opts) {
@@ -1924,7 +1929,7 @@ export async function patch(path, body, sessionId, opts) {
 }
 
 export async function del(path, sessionId, opts) {
-  return request("DELETE", path, undefined, sessionId, opts);
+  return request("DELETE", followTestVersion(sessionId, path).path, undefined, sessionId, opts);
 }
 
 /**
