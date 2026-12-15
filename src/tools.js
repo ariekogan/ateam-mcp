@@ -1668,7 +1668,10 @@ async function personaCall(fn) {
 const VERSIONS_WAIT_MS = 50_000;
 async function versionsCall(fn) {
   try {
-    return await fn();
+    const out = await fn();
+    // Only "ok: true" is a success: an empty or odd answer confirms nothing, so it is never reported as done.
+    if (out && typeof out === "object" && out.ok === true) return out;
+    return { ok: false, code: "NO_ANSWER", error: "No clear answer, so nothing is confirmed. It may still be going live: call ateam_versions to see what is live before asking again." };
   } catch (err) {
     const parsed = jsonBodyOf(err?.body);
     if (parsed && parsed.ok === false && parsed.error) return { ...parsed, http_status: err.status ?? null };
@@ -3915,7 +3918,7 @@ export const tools = [
     description:
       "GONE on a platform with versions (the A-Team test version): it answers RELEASE_ONLY and changes nothing. Nothing goes live by merging dev into main any more. " +
       "Each deploy (ateam_build_and_run) lands in the workspace's test version as the next CANDIDATE. To make one live: ateam_versions lists the candidates, " +
-      "then ateam_make_live(candidate) when the workspace OWNER is signed in as themself (personal sign-in) and said so; otherwise the owner or an admin clicks Make it live in the A-Team app (Versions). " +
+      "then ateam_make_live(candidate) when the workspace OWNER is signed in as themself (personal sign-in) and said so; otherwise the owner or an admin clicks \"Make candidate N live\" in the A-Team app (Tenant Admin > Versions). " +
       "GitHub's main then follows what is live by itself, tagged release-<n>. Never edit the version in solution.json: each release that goes live makes it X.(Y+1).0.",
     inputSchema: {
       type: "object",
@@ -3959,7 +3962,7 @@ export const tools = [
     core: true,
     description:
       "MAKE ONE CANDIDATE LIVE for everyone, exactly the one named (never a newer one). Only the workspace OWNER, signed in as themself in this agent (personal sign-in), " +
-      "and only when the owner asked for it in this chat: a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED), an admin uses the app. " +
+      "and only when the owner asked for it in this chat: a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED), an admin uses the A-Team app (Tenant Admin > Versions). " +
       "First ateam_versions: name the candidate's number (`seq`), and tell the owner which version it is. A stale candidate is refused: deploy again. " +
       "People see a short \"Updating\" while it installs; their messages wait, records stay. Waits up to about a minute: `state` \"up to date\" = live; " +
       "\"updating\" = still installing, \"waiting: ...\" = it will start when the workspace is free (ateam_versions shows when it lands). Every call is in the workspace's audit log and activity log.",

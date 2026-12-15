@@ -88,3 +88,13 @@ test("a refusal comes back with its code and words, as the result (no retry)", a
   reply = { status: 409, body: { ok: false, code: "GO_BACK_UNSAFE", error: "not safe" } };
   assert.equal((await run("ateam_go_back", { release: 2 })).out.code, "GO_BACK_UNSAFE");
 });
+
+test("an empty or odd answer is never reported as done (SIL round 1)", async () => {
+  for (const body of [{}, { state: "up to date" }, { ok: "yes" }]) {
+    reply = { body };
+    const { out } = await run("ateam_make_live", { candidate: 5 });
+    assert.equal(out.ok, false, JSON.stringify(body));
+    assert.equal(out.code, "NO_ANSWER");
+    assert.match(out.error, /ateam_versions/);
+  }
+});
