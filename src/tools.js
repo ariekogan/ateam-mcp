@@ -8,7 +8,7 @@
  * Core loop: bootstrap → auth → get_spec/examples → build_and_run → test → patch → test → done
  */
 
-import { rememberTestVersion } from "./testVersionJobs.js";
+import { rememberTestVersion, withPollOn } from "./testVersionJobs.js";
 import {
   get, post, patch, del,
   setSessionCredentials, isExplicitlyAuthenticated,
@@ -372,11 +372,8 @@ const POLL_ON_INPUT_SCHEMA = {
     "Optional. Where the job runs: pass \"test_version\" when its kickoff said ran_in: \"test_version\" (the kickoff's poll commands carry it). " +
     "Without it this server still follows a test-version job it started, but not after it restarts, and then the job reads as unknown or not found.",
 };
-/** A poll or abort that says on: "test_version" is followed there (src/testVersionJobs.js), restart or not. */
-function pollOn(sid, on, ...ids) {
-  if (on !== "test_version") return;
-  for (const id of ids) if (typeof id === "string" && id) rememberTestVersion(testVersionScope(sid), { ran_in: "test_version", job_id: id });
-}
+// The tools whose `on` is the caller's word for where that one poll or abort goes (src/testVersionJobs.js withPollOn).
+const POLL_ON_TOOLS = new Set(["ateam_test_status", "ateam_get_chain", "ateam_chain_status", "ateam_test_abort"]);
 // as_me (D7): in a personal sign-in, run the test as the signed-in person themself. Only when the
 // person asked for it. Who a test runs as without it is the Builder's rule (TEST_RUNS_AS_AT).
 const AS_ME_INPUT_SCHEMA = {
@@ -7956,7 +7953,7 @@ export const handlers = {
     }
     return {
       ok: false,
-      error: `Chain wait timed out after ${totalTimeoutMs}ms — some jobs are still running. Increase chain_timeout_ms or poll manually via ateam_test_status(include_chain:true).`,
+      error: `Chain wait timed out after ${totalTimeoutMs}ms — some jobs are still running. Increase chain_timeout_ms or poll manually via ateam_test_status(include_chain:true${kickoff?.ran_in === "test_version" ? ', on: "test_version"' : ""}).`,
       job_id: rootJobId,
       wait_for: "chain",
       chain: lastChain,
@@ -8117,8 +8114,7 @@ export const handlers = {
     return post(`/deploy/voice-test`, body, sid, { timeoutMs: timeoutTotal });
   },
 
-  ateam_test_status: async ({ solution_id, skill_id, job_id, chain_id, include_chain, on }, sid) => {
-    pollOn(sid, on, chain_id, job_id);
+  ateam_test_status: async ({ solution_id, skill_id, job_id, chain_id, include_chain }, sid) => {
     // Given a CHAIN id, answer about the chain. The per-skill test endpoint below
     // is per-job and needs a skill — neither of which a caller holding a chain id
     // has. Routing a chain id there would report the root job's status as if it
@@ -8170,8 +8166,7 @@ export const handlers = {
     return { ...single, chain };
   },
 
-  ateam_get_chain: async ({ chain_id, job_id, skill_slug, on }, sid) => {
-    pollOn(sid, on, chain_id, job_id);
+  ateam_get_chain: async ({ chain_id, job_id, skill_slug }, sid) => {
     // CHAIN IS THE UNIT. Core resolves either id to the same chain (it walks up
     // to the root), so the tool takes the id the caller actually holds — the
     // chain id from ateam_conversation — and treats job_id as an alias for the
@@ -8196,8 +8191,7 @@ export const handlers = {
   // the right thing to poll on a loop after ateam_conversation: a single job
   // can terminate while the chain is still active — chainDone only flips when
   // the CHAIN is done. Cheap enough for periodic polling (no full tree).
-  ateam_chain_status: async ({ chain_id, job_id, on }, sid) => {
-    pollOn(sid, on, chain_id, job_id);
+  ateam_chain_status: async ({ chain_id, job_id }, sid) => {
     const id = chain_id || job_id;
     if (!id) throw new Error("chain_id required (job_id accepted as an alias)");
     // Routed through the BUILDER proxy (/deploy/jobs/:id/status), not
@@ -8316,8 +8310,7 @@ export const handlers = {
     return { ok: true, generated_at: new Date().toISOString(), counts, widgets: filtered };
   },
 
-  ateam_test_abort: async ({ solution_id, skill_id, job_id, chain_id, on }, sid) => {
-    pollOn(sid, on, chain_id, job_id);
+  ateam_test_abort: async ({ solution_id, skill_id, job_id, chain_id }, sid) => {
     // ABORTING THE ROOT DOES NOT ABORT THE RUN. A chain is root + handoffs +
     // subcalls, each its own job; killing the root leaves the handoff running,
     // still burning tokens, still writing — while the caller has been told the
@@ -10220,7 +10213,7 @@ export async function handleToolCall(name, args, sessionId) {
   }
 
   try {
-    let result = await handler(args, sessionId);
+    let result = await (POLL_ON_TOOLS.has(name) ? withPollOn(args?.on, () => handler(args, sessionId)) : handler(args, sessionId));
     // A personal sign-in session: every answer leads with where the work happens (Arie, 2026-11-05). Its
     // first field, so content[0] stays the one JSON result every consumer parses.
     if (grantOfSession(sessionId) && result && typeof result === "object" && !Array.isArray(result)) {

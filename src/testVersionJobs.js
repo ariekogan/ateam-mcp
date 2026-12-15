@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 // STAGE 5E (Core plans/test-copy-dev-main): a test of a live workspace runs in its TEST VERSION (the Builder says so in the
 // kickoff: ran_in "test_version"). Its jobs live there, so every later read or stop of them must go there too, or Core answers
 // "job not found" from live. This session remembers which job ids ran in the test version and adds `in=test_version` to the
@@ -43,16 +45,28 @@ const ROUTES = [
   /^\/deploy\/solutions\/[^/?]+\/skills\/[^/?]+\/test\/([^/?]+)(?:\?|$)/,
 ];
 
+// THE CALLER'S OWN WORD, FOR ONE CALL: a poll or abort that says on: "test_version" or "live" (src/tools.js) runs inside
+// withPollOn, and its word decides where that call goes, for that call only: nothing is remembered from it, so a wrong word is
+// corrected by the next call. With no word, what this server remembers decides (it is lost when the server restarts, which is
+// why the kickoff's poll commands carry the word).
+const callOn = new AsyncLocalStorage();
+export function withPollOn(on, fn) {
+  return on === "test_version" || on === "live" ? callOn.run(on, fn) : fn();
+}
+
 /** The path to call: `in=test_version` added when it reads or stops a job that ran in the test version. */
 export function followTestVersion(scope, path) {
   if (typeof path !== "string") return { path, followed: false };
-  if (!scopesOf(scope).length || !byJob.size) return { path, followed: false };
+  const said = callOn.getStore();
+  if (said === "live") return { path, followed: false };
+  if (said !== "test_version" && (!scopesOf(scope).length || !byJob.size)) return { path, followed: false };
   for (const re of ROUTES) {
     const m = path.match(re);
     if (!m) continue;
     let id;
     try { id = decodeURIComponent(m[1]); } catch { return { path, followed: false }; }
-    if (!knows(scope, id) || /[?&]in=/.test(path)) return { path, followed: false };
+    if (/[?&]in=/.test(path)) return { path, followed: false };
+    if (said !== "test_version" && !knows(scope, id)) return { path, followed: false };
     return { path: `${path}${path.includes("?") ? "&" : "?"}in=test_version`, followed: true };
   }
   return { path, followed: false };

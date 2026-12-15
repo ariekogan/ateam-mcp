@@ -79,18 +79,24 @@ test("many other workspaces' tests do not evict an earlier workspace's job", () 
   assert.equal(followTestVersion([], "/deploy/jobs/cA/chain").followed, false);
 });
 
-// Land review of PR 127: after this server restarts it remembers nothing, so a poll that SAYS on: "test_version" is followed.
-test("a poll that says on: test_version is followed even when nothing was remembered (a restart)", async () => {
+// Land review of PR 127: after a restart this server remembers nothing, so a poll's own on: "test_version" sends THAT call
+// there; on: "live" keeps it on live even for a remembered job; and the word is never remembered, so a wrong one is corrected
+// by the next call (re-check of the land review).
+test("on applies to its own call only: test_version after a restart, live always wins, nothing sticks", async () => {
+  const { withPollOn } = await import("../src/testVersionJobs.js");
   _resetTestVersionJobs();
+  const me = ["prod|ws:A"];
+  const at = (on) => withPollOn(on, () => followTestVersion(me, "/deploy/jobs/L1/status"));
+  assert.equal(at(undefined).followed, false, "nothing remembered: live");
+  assert.equal(at("test_version").path, "/deploy/jobs/L1/status?in=test_version", "the caller's word after a restart");
+  assert.equal(at("live").followed, false, "a wrong word is corrected by the next call");
+  assert.equal(at(undefined).followed, false, "the word was never remembered");
+  rememberTestVersion(me, { ran_in: "test_version", job_id: "L1" });
+  assert.equal(at(undefined).followed, true, "remembered: followed");
+  assert.equal(at("live").followed, false, "on: live goes to live even for a remembered job");
+  assert.equal(withPollOn("test_version", () => followTestVersion([], "/deploy/jobs/x/status?in=live")).followed, false, "an explicit in= is never changed");
   const src = (await import("node:fs")).readFileSync(new URL("../src/tools.js", import.meta.url), "utf8");
-  for (const t of ["ateam_test_status", "ateam_get_chain", "ateam_chain_status", "ateam_test_abort"]) {
-    const at = src.indexOf(`  ${t}: async (`);
-    assert.ok(at > 0 && /on \}, sid\) => \{\n    pollOn\(sid, on, chain_id, job_id\);/.test(src.slice(at, at + 400)), `${t} takes on and follows it first`);
-  }
+  assert.match(src, /POLL_ON_TOOLS\.has\(name\) \? withPollOn\(args\?\.on, \(\) => handler\(args, sessionId\)\)/);
+  for (const t of ["ateam_test_status", "ateam_get_chain", "ateam_chain_status", "ateam_test_abort"]) assert.match(src, new RegExp(`"${t}"[^\\]]*\\]\\);\\n// as_me|POLL_ON_TOOLS = new Set\\(\\[[^\\]]*"${t}"`));
   assert.match(src, /slim: `ateam_chain_status\(chain_id: "\$\{chainId\}"\$\{onTv\}\)/);
-  setSessionCredentials("after-restart", { tenant: "ws-r", apiKey: "adas_prod_ws-r_" + "r".repeat(32) });
-  try {
-    rememberTestVersion(testVersionScope("after-restart"), { ran_in: "test_version", job_id: "jr" });
-    assert.equal(followTestVersion(testVersionScope("after-restart"), "/deploy/jobs/jr/status").followed, true);
-  } finally { clearSession("after-restart"); }
 });
