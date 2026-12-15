@@ -2289,6 +2289,7 @@ export const tools = [
           type: "string",
           description: "The test message to classify and plan for",
         },
+        on: TEST_ON_INPUT_SCHEMA,
       },
       required: ["solution_id", "skill_id", "message"],
     },
@@ -8054,7 +8055,7 @@ export const handlers = {
     };
   },
 
-  ateam_test_pipeline: async ({ solution_id, skill_id, message }, sid) => {
+  ateam_test_pipeline: async ({ solution_id, skill_id, message, on }, sid) => {
     // NEVER INTERPOLATE undefined INTO A PATH. Omitting skill_id produced a
     // request to /skills/undefined/test-pipeline, so the server answered about
     // a skill literally named "undefined" — the caller then hunts a routing
@@ -8066,7 +8067,8 @@ export const handlers = {
       );
     }
     if (!message) throw new Error("ateam_test_pipeline needs message — the utterance to run through the pipeline.");
-    return post(apiPath`/deploy/solutions/${solution_id}/skills/${skill_id}/test-pipeline`, { message }, sid, { timeoutMs: 30_000 });
+    // Once the workspace is live it reads the TEST VERSION's skill (the change being built) unless on: "live" (stage 5E).
+    return post(apiPath`/deploy/solutions/${solution_id}/skills/${skill_id}/test-pipeline`, { message, ...(on === "live" ? { on: "live" } : {}) }, sid, { timeoutMs: 30_000 });
   },
 
   ateam_test_voice: async ({ solution_id, messages, phone_number, skill_slug, timeout_ms }, sid) => {
