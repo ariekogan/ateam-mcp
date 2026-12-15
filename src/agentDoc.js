@@ -154,6 +154,10 @@ ${BRANCH_WORKFLOW.iterate_without_promote.map((l) => l.replace(/solution_id(?=[,
 
 ### Ship — when it is right
 
+On a platform with versions (A-Team Cloud), every deploy is a candidate in the workspace's test version and nothing goes live by a merge:
+the workspace's OWNER, signed in as themself, ships with \`ateam_versions\` then \`ateam_make_live(candidate)\` (and goes back with \`ateam_go_back(release)\`);
+anyone else makes it live in the A-Team app. The steps below are for a platform without versions.
+
 \`\`\`
 1. ${BRANCH_WORKFLOW.promote_tool}(solution_id: "${solId}", dry_run: true)   — see exactly what would ship
 2. ${BRANCH_WORKFLOW.promote_tool}(solution_id: "${solId}")                  — merges ${BRANCH_WORKFLOW.write_branch} → ${BRANCH_WORKFLOW.deploy_branch}, tags ${BRANCH_WORKFLOW.tag_format}
@@ -318,6 +322,8 @@ function buildToolTable() {
     "| Ship `dev` → `main` | `ateam_github_promote(solution_id)` (`dry_run:true` first shows what would ship) |",
     "| Go back to a shipped version | `ateam_github_rollback(solution_id, target)` restores it on `dev`; try it, then `ateam_github_promote(solution_id)` |",
     "| List shipped versions | `ateam_github_list_versions(solution_id)` |",
+    "| Versions of this workspace (platform with versions): live release, candidates, history | `ateam_versions` |",
+    "| Make a candidate live / go back (the workspace's owner, signed in as themself) | `ateam_make_live(candidate)` / `ateam_go_back(release)`; anyone else: in the A-Team app |",
   ].join("\n");
 }
 

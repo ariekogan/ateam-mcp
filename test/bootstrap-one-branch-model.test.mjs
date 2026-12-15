@@ -405,8 +405,9 @@ check("rollback text says production is never rolled back directly: Restore onto
       && !/rolls `main` back/.test(BRANCH_WORKFLOW.rollback));
 check("the rollback tool restores dev (never main) and points at promote",
       (d => /RESTORE `dev`/.test(d) && /never rolled back directly/.test(d) && /ateam_github_promote/.test(d))(tools.find((t) => t.name === "ateam_github_rollback").description));
-check("promote text says it moves main forward to the tested dev version, not a merge with a 409 recovery",
-      (d => /Moves `main` forward to the exact version tried on `dev`/.test(d) && !/ON 409 MERGE CONFLICT/.test(d))(tools.find((t) => t.name === "ateam_github_promote").description));
+// Promote went with the test version (Builder RELEASE_ONLY, 2026-12-15): its text says so and names how a version goes live now.
+check("promote text says it is gone and names Make it live (ateam_versions, ateam_make_live), never a merge with a 409 recovery",
+      (d => /^GONE/.test(d) && /RELEASE_ONLY/.test(d) && /ateam_versions/.test(d) && /ateam_make_live/.test(d) && !/ON 409 MERGE CONFLICT/.test(d))(tools.find((t) => t.name === "ateam_github_promote").description));
 check("sync_from_main is described as an old-repo repair, never as the recovery for a promote 409",
       (d => /REPAIR TOOL FOR AN OLD REPO/.test(d) && !/USE THIS WHEN PROMOTE RETURNS 409/.test(d))(tools.find((t) => t.name === "ateam_github_sync_from_main").description));
 // Builder #50 (review round 5). The Builder's refusal after a hotfix or a

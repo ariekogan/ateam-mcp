@@ -18,6 +18,9 @@ import { createServer } from "../src/server.js";
 // The session workspace is for an outside agent with no shell; the in-product Builder has its own (dev.*).
 const WORKSPACE = ["ateam_workspace_open", "ateam_workspace_exec", "ateam_workspace_status", "ateam_workspace_save", "ateam_workspace_close"];
 const SOURCE_WRITING = ["ateam_github_write", "ateam_github_patch", "ateam_patch", "ateam_upload_connector", "ateam_upload_connector_files"];
+// Changing what runs live: only the workspace owner's own agent, signed in as the owner, may (Core releaseDoor); the in-product
+// builder is never that sign-in, so it is not shown them.
+const RELEASE = ["ateam_make_live", "ateam_go_back"];
 
 test("every tool is labeled exactly once, and the table names only real tools", () => {
   const names = new Set(tools.map((t) => t.name));
@@ -40,11 +43,11 @@ test("each tool carries its label in _meta.agent_exposure, and only the two know
 });
 
 test("the source-writing tools are outside_only; spec, validate, deploy, tests, status stay visible", () => {
-  assert.deepEqual([...AGENT_EXPOSURE.outside_only].sort(), [...SOURCE_WRITING, ...WORKSPACE].sort());
+  assert.deepEqual([...AGENT_EXPOSURE.outside_only].sort(), [...SOURCE_WRITING, ...WORKSPACE, ...RELEASE].sort());
   const label = (n) => tools.find((t) => t.name === n)._meta.agent_exposure;
-  for (const n of [...SOURCE_WRITING, ...WORKSPACE]) assert.equal(label(n), "outside_only", n);
+  for (const n of [...SOURCE_WRITING, ...WORKSPACE, ...RELEASE]) assert.equal(label(n), "outside_only", n);
   for (const n of ["ateam_get_spec", "ateam_get_examples", "ateam_validate_skill", "ateam_build_and_run",
-    "ateam_test_skill", "ateam_conversation", "ateam_github_status", "ateam_github_promote"]) {
+    "ateam_test_skill", "ateam_conversation", "ateam_github_status", "ateam_github_promote", "ateam_versions"]) {
     assert.equal(label(n), "all", n);
   }
 });
@@ -60,6 +63,6 @@ test("tools/list over the real server shows the label on every advertised tool",
   const hidden = listed.filter((t) => t._meta.agent_exposure === "outside_only").map((t) => t.name).sort();
   // A tool the server does not advertise (e.g. the raw connector file upload) is labeled in the table but absent here.
   const advertised = new Set(listed.map((t) => t.name));
-  assert.deepEqual(hidden, SOURCE_WRITING.filter((n) => advertised.has(n)).sort());
+  assert.deepEqual(hidden, [...SOURCE_WRITING, ...RELEASE].filter((n) => advertised.has(n)).sort());
   await client.close();
 });
