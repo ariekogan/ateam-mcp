@@ -45,6 +45,7 @@ const STAMP_WHERE_TOOLS = new Set([
   "ateam_delete_skill", "ateam_delete_connector", "ateam_delete_solution",
   "ateam_github_patch", "ateam_github_write", "ateam_github_push",
   "ateam_github_promote", "ateam_github_rollback", "ateam_switch_major_version",
+  "ateam_versions", "ateam_make_live", "ateam_go_back",
   "ateam_test_skill", "ateam_test_pipeline", "ateam_test_connector", "ateam_test_notification",
   "ateam_verify_surface",
   "ateam_workspace_save", "ateam_workspace_close",
@@ -1654,6 +1655,26 @@ async function personaCall(fn) {
   } catch (err) {
     const parsed = jsonBodyOf(err?.body);
     if (parsed && parsed.ok === false && parsed.error) return { ...parsed, http_status: err.status ?? null };
+    throw err;
+  }
+}
+
+/**
+ * A Versions call (ateam_versions, ateam_make_live, ateam_go_back). Core's refusal comes back with its code and words
+ * (PERSONAL_SIGN_IN_REQUIRED, OWNER_ONLY_FROM_AGENT, STALE_CANDIDATE, GO_BACK_UNSAFE, ...) as the result. A call that got
+ * no answer in time is NOT a "no": the release may have started, so it says to look before asking again.
+ * Core answers an agent's make-live within 40 s ("updating" when it still installs); this waits a little longer for the hops.
+ */
+const VERSIONS_WAIT_MS = 50_000;
+async function versionsCall(fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    const parsed = jsonBodyOf(err?.body);
+    if (parsed && parsed.ok === false && parsed.error) return { ...parsed, http_status: err.status ?? null };
+    if (isTimeoutError(err)) {
+      return { ok: false, code: "NO_ANSWER", error: "No answer in time. It may still be going live: call ateam_versions to see what is live before asking again." };
+    }
     throw err;
   }
 }
@@ -3892,11 +3913,10 @@ export const tools = [
     name: "ateam_github_promote",
     core: true,
     description:
-      "SHIP DEV TO PROD. Moves `main` forward to the exact version tried on `dev` (no merge commit) and auto-tags the new main HEAD as prod-YYYY-MM-DD-NNN. " +
-      "Use after testing your dev work, when you're ready to deploy changes to production.\n\n" +
-      "Workflow: 1) ateam_github_patch (writes to dev) → 2) ateam_github_promote (moves main to the tested dev version) → 3) ateam_build_and_run (deploys main).\n\n" +
-      "Pass dry_run:true to see what's about to ship without merging.\n\n" +
-      "The solution's version moves by itself: promoting the running work makes it X.(P+1).0, and each later deploy of work not yet promoted adds one (X.P.D). Never edit the version in solution.json.\n\nmain only ever moves to a commit dev already has, so a promote does not conflict. An older repo where main holds a commit dev never received is brought level by the platform on the next build, not by you: do not open a PR.",
+      "GONE on a platform with versions (the A-Team test version): it answers RELEASE_ONLY and changes nothing. Nothing goes live by merging dev into main any more. " +
+      "Each deploy (ateam_build_and_run) lands in the workspace's test version as the next CANDIDATE. To make one live: ateam_versions lists the candidates, " +
+      "then ateam_make_live(candidate) when the workspace OWNER is signed in as themself (personal sign-in) and said so; otherwise the owner or an admin clicks Make it live in the A-Team app (Versions). " +
+      "GitHub's main then follows what is live by itself, tagged release-<n>. Never edit the version in solution.json: each release that goes live makes it X.(Y+1).0.",
     inputSchema: {
       type: "object",
       properties: {
@@ -3918,6 +3938,53 @@ export const tools = [
         },
       },
       required: ["solution_id"],
+    },
+  },
+  // ─── VERSIONS: what is live, the candidates waiting, Make it live, Go back (Core services/workspaceRelease.js) ───
+  // The workspace's own Versions page, for the OWNER's own agent (Arie, 2026-12-15). Core decides who may (releaseDoor):
+  // reading needs an owner or admin; making live and going back need the owner signed in as themself (personal sign-in).
+  {
+    name: "ateam_versions",
+    core: true,
+    monitoring: { safe: true, cost: "low", latency_ms_p95: 2000, output: "bounded" },
+    description:
+      "WHAT IS LIVE AND WHAT WAITS. The workspace's Versions: the release running live (its version, e.g. 1.0.1), the CANDIDATES waiting to go live " +
+      "(each deploy lands in the test version as the next candidate: its number `seq`, label, summary, and `stale` when live changed after it was tested), " +
+      "and the history (earlier releases, `restorable` when Go back can reach them, `go_back_unsafe` when it cannot, and why). " +
+      "Read-only. Owner or admin of the workspace. Use it before ateam_make_live (to name the exact candidate) or ateam_go_back (to name the release).",
+    inputSchema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "ateam_make_live",
+    core: true,
+    description:
+      "MAKE ONE CANDIDATE LIVE for everyone, exactly the one named (never a newer one). Only the workspace OWNER, signed in as themself in this agent (personal sign-in), " +
+      "and only when the owner asked for it in this chat: a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED), an admin uses the app. " +
+      "First ateam_versions: name the candidate's number (`seq`), and tell the owner which version it is. A stale candidate is refused: deploy again. " +
+      "People see a short \"Updating\" while it installs; their messages wait, records stay. Waits up to about a minute: `state` \"up to date\" = live; " +
+      "\"updating\" = still installing (ateam_versions shows when it lands). Every call is in the workspace's audit log and activity log.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        candidate: { type: "integer", minimum: 1, description: "The candidate's number (`seq` in ateam_versions' `waiting`)." },
+      },
+      required: ["candidate"],
+    },
+  },
+  {
+    name: "ateam_go_back",
+    core: true,
+    description:
+      "GO BACK to an earlier release: it runs live again for everyone; the workspace's records are kept. Only the workspace OWNER, signed in as themself in this agent " +
+      "(personal sign-in), and only when the owner asked for it in this chat. First ateam_versions: name a release from `history` that is `restorable`. " +
+      "Refused when going back is not safe for the data (GO_BACK_UNSAFE, with why): fix forward instead, with a new candidate. " +
+      "Waits up to about a minute, like ateam_make_live. Every call is in the workspace's audit log and activity log.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        release: { type: "integer", minimum: 1, description: "The release's number (`seq` in ateam_versions' `history`)." },
+      },
+      required: ["release"],
     },
   },
   {
@@ -4247,6 +4314,7 @@ export const TOOL_SAFETY = Object.freeze({
     "ateam_get_connector_source", "ateam_get_deployed_connector_source",
     "ateam_diff", "ateam_verify_consistency",
     "ateam_github_status", "ateam_get_repository_binding", "ateam_github_read", "ateam_github_log", "ateam_github_diff", "ateam_github_list_versions",
+    "ateam_versions",
   ],
   additive: [
     "ateam_auth", "ateam_switch_workspace",
@@ -4274,6 +4342,8 @@ export const TOOL_SAFETY = Object.freeze({
     "ateam_github_promote", "ateam_github_sync_from_main", "ateam_github_rollback",
     // Renumbers what runs to the next major; it cannot be taken back.
     "ateam_switch_major_version",
+    // Change what runs live for everyone (the owner's personal sign-in only; Core decides).
+    "ateam_make_live", "ateam_go_back",
     "ateam_sync_all", "ateam_test_abort",
     // A test persona's roles replaced, or the persona removed.
     "ateam_update_test_persona", "ateam_delete_test_persona",
@@ -4341,6 +4411,9 @@ export const AGENT_EXPOSURE = Object.freeze({
     "ateam_upload_connector_files",
     // The session workspace for an outside agent with no shell: its own clone, for the length of a chat.
     "ateam_workspace_open", "ateam_workspace_exec", "ateam_workspace_status", "ateam_workspace_save", "ateam_workspace_close",
+    // Change what runs live: only the workspace owner's OWN agent, signed in as the owner, may (Core releaseDoor). The
+    // in-product builder is never that sign-in, so it is not shown these; it tells the owner which candidate to make live.
+    "ateam_make_live", "ateam_go_back",
   ],
   all: [
     "ateam_bootstrap", "ateam_auth", "ateam_switch_workspace", "ateam_get_spec", "ateam_get_workflows", "ateam_get_examples",
@@ -4371,6 +4444,8 @@ export const AGENT_EXPOSURE = Object.freeze({
     "ateam_github_push", "ateam_github_pull", "ateam_github_promote",
     "ateam_github_sync_from_main", "ateam_github_rollback",
     "ateam_sync_all",
+    // What is live and what waits (read).
+    "ateam_versions",
   ],
 });
 /** tool name -> "all" | "outside_only". Exported for tests. */
@@ -7884,6 +7959,19 @@ export const handlers = {
       if (parsed && parsed.ok === false && typeof parsed.code === "string" && parsed.error) return parsed;
       throw err;
     }
+  },
+
+  // Versions (Builder /deploy/versions → Core cp.admin_api): a refusal with a code and words (PERSONAL_SIGN_IN_REQUIRED,
+  // OWNER_ONLY_FROM_AGENT, STALE_CANDIDATE, GO_BACK_UNSAFE, …) is handed over as Core said it. Never retried: a make-live
+  // that timed out may still have gone live, so the answer says to look with ateam_versions.
+  ateam_versions: async (_args, sid) => versionsCall(() => get("/deploy/versions", sid, { timeoutMs: 30000, retries: 0 })),
+  ateam_make_live: async ({ candidate }, sid) => {
+    if (!Number.isInteger(candidate) || candidate < 1) return { ok: false, code: "BAD_PARAMS", error: "candidate must be the candidate's number (seq in ateam_versions' waiting)" };
+    return versionsCall(() => post("/deploy/versions/make-live", { candidate }, sid, { timeoutMs: VERSIONS_WAIT_MS, retries: 0 }));
+  },
+  ateam_go_back: async ({ release }, sid) => {
+    if (!Number.isInteger(release) || release < 1) return { ok: false, code: "BAD_PARAMS", error: "release must be the release's number (seq in ateam_versions' history)" };
+    return versionsCall(() => post("/deploy/versions/go-back", { release }, sid, { timeoutMs: VERSIONS_WAIT_MS, retries: 0 }));
   },
 
   ateam_test_skill: async ({ solution_id, skill_id, message, wait, wait_for, chain_timeout_ms, actor_id, as_persona, as_me, attachments, on }, sid) => {
