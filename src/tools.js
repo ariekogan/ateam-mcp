@@ -360,9 +360,23 @@ const TEST_ON_INPUT_SCHEMA = {
   description:
     "Optional. Where the test runs once the workspace is live. Default: its TEST VERSION (the candidate being built, on a copy of the business data; " +
     "messages are held, outside writes blocked); the reply then says ran_in: \"test_version\" and later polls (ateam_chain_status, ateam_get_chain, " +
-    "ateam_test_status, ateam_test_abort) follow it there by themselves. \"live\": talk to what the workspace's users have now. Say which one you tested when you report. " +
+    "ateam_test_status, ateam_test_abort) follow it there by themselves while this server runs; pass them on: \"test_version\" (the kickoff's poll commands carry it) so they still find it after this server restarts. \"live\": talk to what the workspace's users have now. Say which one you tested when you report. " +
     "Before the first release there is only one version and this changes nothing.",
 };
+// on, for a POLL or an ABORT of a test job: where the job runs. This server remembers the test-version jobs it started, but only
+// while it runs; the caller's own word (the kickoff's ran_in) finds the job after a restart too.
+const POLL_ON_INPUT_SCHEMA = {
+  type: "string",
+  enum: ["test_version", "live"],
+  description:
+    "Optional. Where the job runs: pass \"test_version\" when its kickoff said ran_in: \"test_version\" (the kickoff's poll commands carry it). " +
+    "Without it this server still follows a test-version job it started, but not after it restarts, and then the job reads as unknown or not found.",
+};
+/** A poll or abort that says on: "test_version" is followed there (src/testVersionJobs.js), restart or not. */
+function pollOn(sid, on, ...ids) {
+  if (on !== "test_version") return;
+  for (const id of ids) if (typeof id === "string" && id) rememberTestVersion(testVersionScope(sid), { ran_in: "test_version", job_id: id });
+}
 // as_me (D7): in a personal sign-in, run the test as the signed-in person themself. Only when the
 // person asked for it. Who a test runs as without it is the Builder's rule (TEST_RUNS_AS_AT).
 const AS_ME_INPUT_SCHEMA = {
@@ -3105,6 +3119,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         chain_id: {
           type: "string",
           description:
@@ -3153,6 +3168,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         chain_id: {
           type: "string",
           description:
@@ -3196,6 +3212,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         actor_id: {
           type: "string",
           description:
@@ -3281,6 +3298,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         chain_id: {
           type: "string",
           description:
@@ -7745,15 +7763,17 @@ export const handlers = {
     // what you poll. The Builder returns it as chain_id (falls back to the
     // root job id only if an older Builder didn't send one).
     const chainId = kickoff?.chain_id || kickoff?.chainId || kickoff?.job_id || kickoff?.jobId || null;
+    // Ran in the test version: the poll commands say so, so they find the job even after this server restarts.
+    const onTv = kickoff?.ran_in === "test_version" ? ', on: "test_version"' : "";
     return {
       ...kickoff,
       chain_id: chainId,
       _poll: chainId
         ? {
             _note: "Conversation started (async). The reply is NOT in this response — poll the CHAIN for it.",
-            slim: `ateam_chain_status(chain_id: "${chainId}")  → cheap chip-quick poll; loop ~2s until chain_done===true (whole chain terminal, not just one job). Then read result.`,
+            slim: `ateam_chain_status(chain_id: "${chainId}"${onTv})  → cheap chip-quick poll; loop ~2s until chain_done===true (whole chain terminal, not just one job). Then read result.`,
             waiting_on_the_user: WAITING_ON_THE_USER,
-            full: `ateam_get_chain(job_id: "${chainId}")  → full tree + per-job detail (heavier; use once, not in a poll loop)`,
+            full: `ateam_get_chain(job_id: "${chainId}"${onTv})  → full tree + per-job detail (heavier; use once, not in a poll loop)`,
             // It said "ateam_conversation(actor_id: …) to continue the thread"
             // (a793b34): actor_id continues nothing (CONVERSATION_CONTINUES).
             continue: "ateam_conversation(solution_id, message). " + CONVERSATION_CONTINUES + " " + REPLY_WINDOW,
@@ -7893,8 +7913,11 @@ export const handlers = {
     rememberTestVersion(testVersionScope(sid), kickoff);
 
     if (resolvedWait === "never" || resolvedWait === "root") {
-      // Back-compat path: kickoff response is the same shape callers see today.
-      return kickoff;
+      // Back-compat path: kickoff response is the same shape callers see today, plus where to poll when it ran in the
+      // test version (so a poll after this server restarts still finds it).
+      return kickoff?.ran_in === "test_version"
+        ? { ...kickoff, poll_with: { on: "test_version", note: 'Pass on: "test_version" to ateam_test_status, ateam_chain_status, ateam_get_chain and ateam_test_abort for this job.' } }
+        : kickoff;
     }
 
     // wait_for:"chain" — poll the chain tree until every job is terminal.
@@ -8094,7 +8117,8 @@ export const handlers = {
     return post(`/deploy/voice-test`, body, sid, { timeoutMs: timeoutTotal });
   },
 
-  ateam_test_status: async ({ solution_id, skill_id, job_id, chain_id, include_chain }, sid) => {
+  ateam_test_status: async ({ solution_id, skill_id, job_id, chain_id, include_chain, on }, sid) => {
+    pollOn(sid, on, chain_id, job_id);
     // Given a CHAIN id, answer about the chain. The per-skill test endpoint below
     // is per-job and needs a skill — neither of which a caller holding a chain id
     // has. Routing a chain id there would report the root job's status as if it
@@ -8146,7 +8170,8 @@ export const handlers = {
     return { ...single, chain };
   },
 
-  ateam_get_chain: async ({ chain_id, job_id, skill_slug }, sid) => {
+  ateam_get_chain: async ({ chain_id, job_id, skill_slug, on }, sid) => {
+    pollOn(sid, on, chain_id, job_id);
     // CHAIN IS THE UNIT. Core resolves either id to the same chain (it walks up
     // to the root), so the tool takes the id the caller actually holds — the
     // chain id from ateam_conversation — and treats job_id as an alias for the
@@ -8171,7 +8196,8 @@ export const handlers = {
   // the right thing to poll on a loop after ateam_conversation: a single job
   // can terminate while the chain is still active — chainDone only flips when
   // the CHAIN is done. Cheap enough for periodic polling (no full tree).
-  ateam_chain_status: async ({ chain_id, job_id }, sid) => {
+  ateam_chain_status: async ({ chain_id, job_id, on }, sid) => {
+    pollOn(sid, on, chain_id, job_id);
     const id = chain_id || job_id;
     if (!id) throw new Error("chain_id required (job_id accepted as an alias)");
     // Routed through the BUILDER proxy (/deploy/jobs/:id/status), not
@@ -8290,7 +8316,8 @@ export const handlers = {
     return { ok: true, generated_at: new Date().toISOString(), counts, widgets: filtered };
   },
 
-  ateam_test_abort: async ({ solution_id, skill_id, job_id, chain_id }, sid) => {
+  ateam_test_abort: async ({ solution_id, skill_id, job_id, chain_id, on }, sid) => {
+    pollOn(sid, on, chain_id, job_id);
     // ABORTING THE ROOT DOES NOT ABORT THE RUN. A chain is root + handoffs +
     // subcalls, each its own job; killing the root leaves the handoff running,
     // still burning tokens, still writing — while the caller has been told the

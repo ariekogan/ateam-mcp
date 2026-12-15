@@ -78,3 +78,19 @@ test("many other workspaces' tests do not evict an earlier workspace's job", () 
   assert.equal(followTestVersion(["prod|ws:W1"], "/deploy/jobs/cA/chain").followed, false, "never another workspace's job");
   assert.equal(followTestVersion([], "/deploy/jobs/cA/chain").followed, false);
 });
+
+// Land review of PR 127: after this server restarts it remembers nothing, so a poll that SAYS on: "test_version" is followed.
+test("a poll that says on: test_version is followed even when nothing was remembered (a restart)", async () => {
+  _resetTestVersionJobs();
+  const src = (await import("node:fs")).readFileSync(new URL("../src/tools.js", import.meta.url), "utf8");
+  for (const t of ["ateam_test_status", "ateam_get_chain", "ateam_chain_status", "ateam_test_abort"]) {
+    const at = src.indexOf(`  ${t}: async (`);
+    assert.ok(at > 0 && /on \}, sid\) => \{\n    pollOn\(sid, on, chain_id, job_id\);/.test(src.slice(at, at + 400)), `${t} takes on and follows it first`);
+  }
+  assert.match(src, /slim: `ateam_chain_status\(chain_id: "\$\{chainId\}"\$\{onTv\}\)/);
+  setSessionCredentials("after-restart", { tenant: "ws-r", apiKey: "adas_prod_ws-r_" + "r".repeat(32) });
+  try {
+    rememberTestVersion(testVersionScope("after-restart"), { ran_in: "test_version", job_id: "jr" });
+    assert.equal(followTestVersion(testVersionScope("after-restart"), "/deploy/jobs/jr/status").followed, true);
+  } finally { clearSession("after-restart"); }
+});
