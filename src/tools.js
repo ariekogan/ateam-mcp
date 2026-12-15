@@ -1654,7 +1654,7 @@ async function personaCall(fn) {
     return await fn();
   } catch (err) {
     const parsed = jsonBodyOf(err?.body);
-    if (parsed && parsed.ok === false && parsed.error) return { ...parsed, http_status: err.status ?? null };
+    if (parsed && parsed.ok === false && (parsed.error || parsed.code)) return { ...parsed, http_status: err.status ?? null };
     throw err;
   }
 }
@@ -3962,7 +3962,7 @@ export const tools = [
       "and only when the owner asked for it in this chat: a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED), an admin uses the app. " +
       "First ateam_versions: name the candidate's number (`seq`), and tell the owner which version it is. A stale candidate is refused: deploy again. " +
       "People see a short \"Updating\" while it installs; their messages wait, records stay. Waits up to about a minute: `state` \"up to date\" = live; " +
-      "\"updating\" = still installing (ateam_versions shows when it lands). Every call is in the workspace's audit log and activity log.",
+      "\"updating\" = still installing, \"waiting: ...\" = it will start when the workspace is free (ateam_versions shows when it lands). Every call is in the workspace's audit log and activity log.",
     inputSchema: {
       type: "object",
       properties: {
