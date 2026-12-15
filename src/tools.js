@@ -156,7 +156,7 @@ import { TEST_RUNS_AS_AT } from "./testRunsAs.js";
 import { connectSteps, switchSteps, NO_KEY_IN_CHAT, notInThisWorkspace, sessionOpening } from "./signInSteps.js";
 // The ONE list of tools that need no sign-in; every other tool is gated (handleToolCall).
 import { PUBLIC_TOOLS, NO_SIGN_IN_NEEDED } from "./publicTools.js";
-import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, personRefused, getWorkspaceId, setWorkspaceId, grantOfSession, sourceAnswerSays } from "./api.js";
+import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, personRefused, getWorkspaceId, setWorkspaceId, grantOfSession, sourceAnswerSays, testVersionScope } from "./api.js";
 // Personal sign-in: the grant's workspaces come from Core; the key stays in this server (grantAuth.js).
 import { listGrantWorkspaces, chooseWorkspace, peekGrantWorkspace, actsAs, refusalText, refusalCode, forgetResolve } from "./grantAuth.js";
 import { workspaceLine, PROD_SWITCH_CONFIRM } from "./signInSteps.js";
@@ -7739,7 +7739,7 @@ export const handlers = {
     const files = await prepareTestAttachments(attachments);
     const body = { message, async: true, ...(actor_id ? { actor_id } : {}), ...(as_persona ? { as_persona } : {}), ...(as_me === true ? { as_me: true } : {}), ...(on === "live" ? { on: "live" } : {}), ...(files ? { attachments: files } : {}) };
     const kickoff = await post(apiPath`/deploy/solutions/${solution_id}/test`, body, sid, { timeoutMs: 15_000 });
-    rememberTestVersion(sid, kickoff);
+    rememberTestVersion(testVersionScope(sid), kickoff);
     // The CHAIN id — not a single job id — is the conversation's identity and
     // what you poll. The Builder returns it as chain_id (falls back to the
     // root job id only if an older Builder didn't send one).
@@ -7889,7 +7889,7 @@ export const handlers = {
     const body = { message, ...(isWireAsync ? { async: true } : {}), ...(actor_id ? { actor_id } : {}), ...(as_persona ? { as_persona } : {}), ...(as_me === true ? { as_me: true } : {}), ...(on === "live" ? { on: "live" } : {}), ...(files ? { attachments: files } : {}) };
     const kickoffTimeoutMs = isWireAsync ? 15_000 : 90_000;
     const kickoff = await post(apiPath`/deploy/solutions/${solution_id}/skills/${skill_id}/test`, body, sid, { timeoutMs: kickoffTimeoutMs });
-    rememberTestVersion(sid, kickoff);
+    rememberTestVersion(testVersionScope(sid), kickoff);
 
     if (resolvedWait === "never" || resolvedWait === "root") {
       // Back-compat path: kickoff response is the same shape callers see today.

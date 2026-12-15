@@ -1912,11 +1912,18 @@ async function request(method, path, body, sessionId, opts = {}) {
   }
 }
 
+/** Whose test-version jobs a session follows: its signed-in workspace on its environment (src/testVersionJobs.js). null = none. */
+export function testVersionScope(sessionId) {
+  const { tenant } = getCredentials(sessionId);
+  return tenant ? `${sessionEnvironment(sessionId)}|${tenant}` : null;
+}
+
 export async function get(path, sessionId, opts) {
   // A job that ran in the workspace's test version is read there (src/testVersionJobs.js).
-  const tv = followTestVersion(sessionId, path);
+  const scope = testVersionScope(sessionId);
+  const tv = followTestVersion(scope, path);
   const answer = await request("GET", tv.path, undefined, sessionId, opts);
-  if (tv.followed) learnFromAnswer(sessionId, answer);
+  if (tv.followed) learnFromAnswer(scope, answer);
   return answer;
 }
 
@@ -1929,7 +1936,7 @@ export async function patch(path, body, sessionId, opts) {
 }
 
 export async function del(path, sessionId, opts) {
-  return request("DELETE", followTestVersion(sessionId, path).path, undefined, sessionId, opts);
+  return request("DELETE", followTestVersion(testVersionScope(sessionId), path).path, undefined, sessionId, opts);
 }
 
 /**

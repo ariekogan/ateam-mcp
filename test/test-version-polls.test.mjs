@@ -2,25 +2,47 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rememberTestVersion, followTestVersion, learnFromAnswer, _resetTestVersionJobs } from "../src/testVersionJobs.js";
+import { setSessionCredentials, clearSession, testVersionScope } from "../src/api.js";
 
 test("only jobs that ran in the test version are followed there", () => {
   _resetTestVersionJobs();
-  rememberTestVersion("s1", { ok: true, chain_id: "c1", job_id: "j1" });
-  assert.equal(followTestVersion("s1", "/deploy/jobs/c1/chain").followed, false, "a live kickoff remembers nothing");
-  rememberTestVersion("s1", { ran_in: "test_version", chain_id: "c2", job_id: "j2" });
-  assert.equal(followTestVersion("s1", "/deploy/jobs/c2/chain").path, "/deploy/jobs/c2/chain?in=test_version");
-  assert.equal(followTestVersion("s1", "/deploy/jobs/j2/status").path, "/deploy/jobs/j2/status?in=test_version");
-  assert.equal(followTestVersion("s1", "/deploy/jobs/c2/chain?wait=1").path, "/deploy/jobs/c2/chain?wait=1&in=test_version");
-  assert.equal(followTestVersion("s1", "/deploy/solutions/s/skills/k/test/j2").path, "/deploy/solutions/s/skills/k/test/j2?in=test_version");
-  assert.equal(followTestVersion("s1", "/deploy/jobs/other/status").followed, false);
-  assert.equal(followTestVersion("s1", "/deploy/jobs/c2").followed, false, "the Builder's own deploy jobs are not Core jobs");
-  assert.equal(followTestVersion("s2", "/deploy/jobs/c2/chain").followed, false, "never another session's job");
+  rememberTestVersion("prod|ws-a", { ok: true, chain_id: "c1", job_id: "j1" });
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/jobs/c1/chain").followed, false, "a live kickoff remembers nothing");
+  rememberTestVersion("prod|ws-a", { ran_in: "test_version", chain_id: "c2", job_id: "j2" });
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/jobs/c2/chain").path, "/deploy/jobs/c2/chain?in=test_version");
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/jobs/j2/status").path, "/deploy/jobs/j2/status?in=test_version");
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/jobs/c2/chain?wait=1").path, "/deploy/jobs/c2/chain?wait=1&in=test_version");
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/solutions/s/skills/k/test/j2").path, "/deploy/solutions/s/skills/k/test/j2?in=test_version");
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/jobs/other/status").followed, false);
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/jobs/c2").followed, false, "the Builder's own deploy jobs are not Core jobs");
+  assert.equal(followTestVersion("prod|ws-b", "/deploy/jobs/c2/chain").followed, false, "never another workspace's job");
+  assert.equal(followTestVersion(null, "/deploy/jobs/c2/chain").followed, false, "no workspace: nothing followed");
 });
 
 test("a chain read in the test version teaches its other jobs", () => {
   _resetTestVersionJobs();
-  rememberTestVersion("s1", { ran_in: "test_version", chain_id: "c3" });
-  learnFromAnswer("s1", { chain: { jobs: [{ jobId: "child-1", children: [{ job_id: "child-2" }] }] } });
-  assert.equal(followTestVersion("s1", "/deploy/jobs/child-2/status").followed, true);
-  assert.equal(followTestVersion("s1", "/deploy/solutions/s/skills/k/test/child-1").followed, true);
+  rememberTestVersion("prod|ws-a", { ran_in: "test_version", chain_id: "c3" });
+  learnFromAnswer("prod|ws-a", { chain: { jobs: [{ jobId: "child-1", children: [{ job_id: "child-2" }] }] } });
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/jobs/child-2/status").followed, true);
+  assert.equal(followTestVersion("prod|ws-a", "/deploy/solutions/s/skills/k/test/child-1").followed, true);
+});
+
+// Review round 1 of PR 127: a client may open a fresh MCP session for every call, so the poll after a kickoff often comes
+// from another session. Every session signed in to the same workspace follows its test-version jobs; another one does not.
+test("a poll from a fresh session of the same workspace still follows the test version", () => {
+  _resetTestVersionJobs();
+  const key = "adas_prod_ws-a_" + "x".repeat(32);
+  setSessionCredentials("kick", { tenant: "ws-a", apiKey: key });
+  setSessionCredentials("poll", { tenant: "ws-a", apiKey: key });
+  setSessionCredentials("other", { tenant: "ws-b", apiKey: "adas_prod_ws-b_" + "y".repeat(32) });
+  try {
+    assert.equal(testVersionScope("kick"), testVersionScope("poll"));
+    assert.notEqual(testVersionScope("kick"), testVersionScope("other"));
+    assert.equal(testVersionScope("nobody"), null);
+    rememberTestVersion(testVersionScope("kick"), { ran_in: "test_version", chain_id: "c9" });
+    assert.equal(followTestVersion(testVersionScope("poll"), "/deploy/jobs/c9/chain").followed, true);
+    assert.equal(followTestVersion(testVersionScope("other"), "/deploy/jobs/c9/chain").followed, false);
+  } finally {
+    for (const s of ["kick", "poll", "other"]) clearSession(s);
+  }
 });

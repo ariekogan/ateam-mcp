@@ -2,35 +2,39 @@
 // kickoff: ran_in "test_version"). Its jobs live there, so every later read or stop of them must go there too, or Core answers
 // "job not found" from live. This session remembers which job ids ran in the test version and adds `in=test_version` to the
 // Builder's poll and abort routes for exactly those ids; every other call is untouched.
+//
+// KEPT PER WORKSPACE, NOT PER MCP SESSION: a client may open a fresh MCP session for every tool call (src/api.js), so the poll
+// that follows a kickoff often comes from another session. The scope is the signed-in workspace and its environment
+// (api.js testVersionScope): any session of that workspace follows its test-version jobs, and another workspace's remembered
+// ids never touch this one's calls. No workspace (not signed in): nothing is remembered or followed.
 
-const MAX_SESSIONS = 500;
+const MAX_SCOPES = 500;
 const MAX_JOBS = 2000;
-const bySession = new Map(); // sid -> Set(job ids), oldest session first
+const byScope = new Map(); // "<environment>|<workspace>" -> Set(job ids), oldest scope first
 
-const keyOf = (sid) => sid || "_default";
-
-function jobsOf(sid, create) {
-  const k = keyOf(sid);
-  let set = bySession.get(k);
+function jobsOf(scope, create) {
+  if (typeof scope !== "string" || !scope) return null;
+  let set = byScope.get(scope);
   if (!set && create) {
     set = new Set();
-    bySession.set(k, set);
-    while (bySession.size > MAX_SESSIONS) bySession.delete(bySession.keys().next().value);
+    byScope.set(scope, set);
+    while (byScope.size > MAX_SCOPES) byScope.delete(byScope.keys().next().value);
   }
   return set || null;
 }
 
-function add(sid, id) {
+function add(scope, id) {
   if (typeof id !== "string" || !id) return;
-  const set = jobsOf(sid, true);
+  const set = jobsOf(scope, true);
+  if (!set) return;
   set.add(id);
   while (set.size > MAX_JOBS) set.delete(set.values().next().value);
 }
 
 /** After a test's kickoff: remember its job and chain ids when it ran in the test version. */
-export function rememberTestVersion(sid, kickoff) {
+export function rememberTestVersion(scope, kickoff) {
   if (!kickoff || kickoff.ran_in !== "test_version") return;
-  for (const k of ["chain_id", "chainId", "job_id", "jobId"]) add(sid, kickoff[k]);
+  for (const k of ["chain_id", "chainId", "job_id", "jobId"]) add(scope, kickoff[k]);
 }
 
 const ROUTES = [
@@ -39,9 +43,9 @@ const ROUTES = [
 ];
 
 /** The path to call: `in=test_version` added when it reads or stops a job that ran in the test version. */
-export function followTestVersion(sid, path) {
+export function followTestVersion(scope, path) {
   if (typeof path !== "string") return { path, followed: false };
-  const set = jobsOf(sid, false);
+  const set = jobsOf(scope, false);
   if (!set?.size) return { path, followed: false };
   for (const re of ROUTES) {
     const m = path.match(re);
@@ -55,13 +59,13 @@ export function followTestVersion(sid, path) {
 }
 
 /** A chain read in the test version names its other jobs: they are in the test version too. */
-export function learnFromAnswer(sid, data, depth = 0) {
+export function learnFromAnswer(scope, data, depth = 0) {
   if (!data || typeof data !== "object" || depth > 8) return;
-  if (Array.isArray(data)) { for (const v of data) learnFromAnswer(sid, v, depth + 1); return; }
+  if (Array.isArray(data)) { for (const v of data) learnFromAnswer(scope, v, depth + 1); return; }
   for (const [k, v] of Object.entries(data)) {
-    if ((k === "jobId" || k === "job_id" || k === "childJobId" || k === "rootJobId") && typeof v === "string") add(sid, v);
-    else if (v && typeof v === "object") learnFromAnswer(sid, v, depth + 1);
+    if ((k === "jobId" || k === "job_id" || k === "childJobId" || k === "rootJobId") && typeof v === "string") add(scope, v);
+    else if (v && typeof v === "object") learnFromAnswer(scope, v, depth + 1);
   }
 }
 
-export function _resetTestVersionJobs() { bySession.clear(); }
+export function _resetTestVersionJobs() { byScope.clear(); }
