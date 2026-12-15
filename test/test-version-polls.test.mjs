@@ -36,13 +36,34 @@ test("a poll from a fresh session of the same workspace still follows the test v
   setSessionCredentials("poll", { tenant: "ws-a", apiKey: key });
   setSessionCredentials("other", { tenant: "ws-b", apiKey: "adas_prod_ws-b_" + "y".repeat(32) });
   try {
-    assert.equal(testVersionScope("kick"), testVersionScope("poll"));
-    assert.notEqual(testVersionScope("kick"), testVersionScope("other"));
-    assert.equal(testVersionScope("nobody"), null);
+    assert.deepEqual(testVersionScope("kick"), testVersionScope("poll"));
+    assert.notDeepEqual(testVersionScope("kick"), testVersionScope("other"));
+    assert.ok(!JSON.stringify(testVersionScope("kick")).includes(key), "the key itself is never a scope");
+    assert.deepEqual(testVersionScope("nobody"), []);
     rememberTestVersion(testVersionScope("kick"), { ran_in: "test_version", chain_id: "c9" });
     assert.equal(followTestVersion(testVersionScope("poll"), "/deploy/jobs/c9/chain").followed, true);
     assert.equal(followTestVersion(testVersionScope("other"), "/deploy/jobs/c9/chain").followed, false);
   } finally {
     for (const s of ["kick", "poll", "other"]) clearSession(s);
+  }
+});
+
+// Review round 2 of PR 127: a session whose workspace lookup failed (http.js seeds the key with tenant null; Core names the
+// workspace from the key) still remembers its test-version jobs, and a later session of the same key follows them, also once
+// the lookup has worked and the workspace is known.
+test("a key whose workspace lookup failed still follows its test-version jobs from a fresh session", () => {
+  _resetTestVersionJobs();
+  const key = "adas_prod_" + "z".repeat(60);
+  setSessionCredentials("kick", { tenant: null, apiKey: key });
+  setSessionCredentials("poll", { tenant: "ws-c", apiKey: key });
+  setSessionCredentials("stranger", { tenant: null, apiKey: "adas_prod_" + "q".repeat(60) });
+  try {
+    assert.equal(testVersionScope("kick").length, 1);
+    rememberTestVersion(testVersionScope("kick"), { ran_in: "test_version", job_id: "j7" });
+    assert.equal(followTestVersion(testVersionScope("kick"), "/deploy/jobs/j7/status").followed, true);
+    assert.equal(followTestVersion(testVersionScope("poll"), "/deploy/jobs/j7/status").followed, true);
+    assert.equal(followTestVersion(testVersionScope("stranger"), "/deploy/jobs/j7/status").followed, false);
+  } finally {
+    for (const s of ["kick", "poll", "stranger"]) clearSession(s);
   }
 });

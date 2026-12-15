@@ -5,12 +5,15 @@
 //
 // KEPT PER WORKSPACE, NOT PER MCP SESSION: a client may open a fresh MCP session for every tool call (src/api.js), so the poll
 // that follows a kickoff often comes from another session. The scope is the signed-in workspace and its environment
-// (api.js testVersionScope): any session of that workspace follows its test-version jobs, and another workspace's remembered
-// ids never touch this one's calls. No workspace (not signed in): nothing is remembered or followed.
+// (api.js testVersionScope: the workspace and a fingerprint of the key, either one is enough): any session of that workspace
+// or key follows its test-version jobs, and another workspace's remembered ids never touch this one's calls. Not signed in:
+// nothing is remembered or followed.
 
 const MAX_SCOPES = 500;
 const MAX_JOBS = 2000;
 const byScope = new Map(); // "<environment>|<workspace>" -> Set(job ids), oldest scope first
+
+const scopesOf = (scope) => (Array.isArray(scope) ? scope : [scope]).filter((x) => typeof x === "string" && x);
 
 function jobsOf(scope, create) {
   if (typeof scope !== "string" || !scope) return null;
@@ -25,11 +28,14 @@ function jobsOf(scope, create) {
 
 function add(scope, id) {
   if (typeof id !== "string" || !id) return;
-  const set = jobsOf(scope, true);
-  if (!set) return;
-  set.add(id);
-  while (set.size > MAX_JOBS) set.delete(set.values().next().value);
+  for (const one of scopesOf(scope)) {
+    const set = jobsOf(one, true);
+    set.add(id);
+    while (set.size > MAX_JOBS) set.delete(set.values().next().value);
+  }
 }
+
+const knows = (scope, id) => scopesOf(scope).some((one) => jobsOf(one, false)?.has(id));
 
 /** After a test's kickoff: remember its job and chain ids when it ran in the test version. */
 export function rememberTestVersion(scope, kickoff) {
@@ -45,14 +51,13 @@ const ROUTES = [
 /** The path to call: `in=test_version` added when it reads or stops a job that ran in the test version. */
 export function followTestVersion(scope, path) {
   if (typeof path !== "string") return { path, followed: false };
-  const set = jobsOf(scope, false);
-  if (!set?.size) return { path, followed: false };
+  if (!scopesOf(scope).some((one) => jobsOf(one, false)?.size)) return { path, followed: false };
   for (const re of ROUTES) {
     const m = path.match(re);
     if (!m) continue;
     let id;
     try { id = decodeURIComponent(m[1]); } catch { return { path, followed: false }; }
-    if (!set.has(id) || /[?&]in=/.test(path)) return { path, followed: false };
+    if (!knows(scope, id) || /[?&]in=/.test(path)) return { path, followed: false };
     return { path: `${path}${path.includes("?") ? "&" : "?"}in=test_version`, followed: true };
   }
   return { path, followed: false };
