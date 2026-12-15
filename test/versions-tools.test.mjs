@@ -98,3 +98,11 @@ test("an empty or odd answer is never reported as done (SIL round 1)", async () 
     assert.match(out.error, /ateam_versions/);
   }
 });
+
+test("a refusal in a 200 answer is handed over as it is, never NO_ANSWER (SIL round 2)", async () => {
+  reply = { body: { ok: false, code: "STALE_CANDIDATE", error: "live changed after it was tested: deploy again" } };
+  const { out } = await run("ateam_make_live", { candidate: 5 });
+  assert.equal(out.ok, false);
+  assert.equal(out.code, "STALE_CANDIDATE");
+  assert.match(out.error, /deploy again/);
+});
