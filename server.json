@@ -17,12 +17,12 @@
     "url": "https://github.com/ariekogan/ateam-mcp",
     "source": "github"
   },
-  "version": "0.4.136",
+  "version": "0.4.137",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@ateam-ai/mcp",
-      "version": "0.4.136",
+      "version": "0.4.137",
       "transport": {
         "type": "stdio"
       }
