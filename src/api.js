@@ -12,7 +12,8 @@
  * last skill) to support TTL-based cleanup and smarter UX.
  */
 
-import { timingSafeEqual } from "node:crypto";
+import { followTestVersion, learnFromAnswer } from "./testVersionJobs.js";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 // Signing in and switching workspace: ONE statement of the steps (formatError renders them).
 import { connectSteps, switchSteps, notInThisWorkspace, KEY_PAGE_PATH } from "./signInSteps.js";
@@ -1911,8 +1912,29 @@ async function request(method, path, body, sessionId, opts = {}) {
   }
 }
 
+/**
+ * Whose test-version jobs a session follows (src/testVersionJobs.js): every scope its sign-in names, on its environment. The
+ * workspace when it is known, AND a fingerprint of the key it calls with, so a session whose workspace lookup failed (http.js
+ * seeds a key with tenant null and lets Core name the workspace from the key) still remembers and follows its jobs, and a
+ * fresh session of the same key or the same workspace finds them. Never the key itself. [] = not signed in: nothing.
+ */
+export function testVersionScope(sessionId) {
+  const { tenant, apiKey } = getCredentials(sessionId);
+  if (!tenant && !apiKey) return [];
+  const env = sessionEnvironment(sessionId);
+  const scopes = [];
+  if (tenant) scopes.push(`${env}|ws:${tenant}`);
+  if (apiKey) scopes.push(`${env}|key:${createHash("sha256").update(String(apiKey)).digest("hex").slice(0, 32)}`);
+  return scopes;
+}
+
 export async function get(path, sessionId, opts) {
-  return request("GET", path, undefined, sessionId, opts);
+  // A job that ran in the workspace's test version is read there (src/testVersionJobs.js).
+  const scope = testVersionScope(sessionId);
+  const tv = followTestVersion(scope, path);
+  const answer = await request("GET", tv.path, undefined, sessionId, opts);
+  if (tv.followed) learnFromAnswer(scope, answer);
+  return answer;
 }
 
 export async function post(path, body, sessionId, opts) {
@@ -1924,7 +1946,7 @@ export async function patch(path, body, sessionId, opts) {
 }
 
 export async function del(path, sessionId, opts) {
-  return request("DELETE", path, undefined, sessionId, opts);
+  return request("DELETE", followTestVersion(testVersionScope(sessionId), path).path, undefined, sessionId, opts);
 }
 
 /**

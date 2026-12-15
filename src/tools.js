@@ -8,6 +8,7 @@
  * Core loop: bootstrap → auth → get_spec/examples → build_and_run → test → patch → test → done
  */
 
+import { rememberTestVersion, withPollOn } from "./testVersionJobs.js";
 import {
   get, post, patch, del,
   setSessionCredentials, isExplicitlyAuthenticated,
@@ -155,7 +156,7 @@ import { TEST_RUNS_AS_AT } from "./testRunsAs.js";
 import { connectSteps, switchSteps, NO_KEY_IN_CHAT, notInThisWorkspace, sessionOpening } from "./signInSteps.js";
 // The ONE list of tools that need no sign-in; every other tool is gated (handleToolCall).
 import { PUBLIC_TOOLS, NO_SIGN_IN_NEEDED } from "./publicTools.js";
-import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, personRefused, getWorkspaceId, setWorkspaceId, grantOfSession, sourceAnswerSays } from "./api.js";
+import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, personRefused, getWorkspaceId, setWorkspaceId, grantOfSession, sourceAnswerSays, testVersionScope } from "./api.js";
 // Personal sign-in: the grant's workspaces come from Core; the key stays in this server (grantAuth.js).
 import { listGrantWorkspaces, chooseWorkspace, peekGrantWorkspace, actsAs, refusalText, refusalCode, forgetResolve } from "./grantAuth.js";
 import { workspaceLine, PROD_SWITCH_CONFIRM } from "./signInSteps.js";
@@ -351,6 +352,28 @@ const AS_PERSONA_INPUT_SCHEMA = {
     "Optional: a TEST PERSONA's id or exact name (ateam_create_test_persona / ateam_list_test_personas). The job runs AS that simulated person, with its roles: " +
     "ran_as is the persona's id, and the reply's as_persona says who it is. Omitted: " + TEST_RUNS_AS_AT,
 };
+// on (stage 5E, Core plans/test-copy-dev-main): once a workspace is live, a test talks to its TEST VERSION (the change being
+// built, on a copy of the business data, nothing sent outside); "live" talks to what users have now.
+const TEST_ON_INPUT_SCHEMA = {
+  type: "string",
+  enum: ["test_version", "live"],
+  description:
+    "Optional. Where the test runs once the workspace is live. Default: its TEST VERSION (the candidate being built, on a copy of the business data; " +
+    "messages are held, outside writes blocked); the reply then says ran_in: \"test_version\" and later polls (ateam_chain_status, ateam_get_chain, " +
+    "ateam_test_status, ateam_test_abort) follow it there by themselves while this server runs; pass them on: \"test_version\" (the kickoff's poll commands carry it) so they still find it after this server restarts. \"live\": talk to what the workspace's users have now. Say which one you tested when you report. " +
+    "Before the first release there is only one version and this changes nothing.",
+};
+// on, for a POLL or an ABORT of a test job: where the job runs. This server remembers the test-version jobs it started, but only
+// while it runs; the caller's own word (the kickoff's ran_in) finds the job after a restart too.
+const POLL_ON_INPUT_SCHEMA = {
+  type: "string",
+  enum: ["test_version", "live"],
+  description:
+    "Optional. Where the job runs: pass \"test_version\" when its kickoff said ran_in: \"test_version\" (the kickoff's poll commands carry it). " +
+    "Without it this server still follows a test-version job it started, but not after it restarts, and then the job reads as unknown or not found.",
+};
+// The tools whose `on` is the caller's word for where that one poll or abort goes (src/testVersionJobs.js withPollOn).
+const POLL_ON_TOOLS = new Set(["ateam_test_status", "ateam_get_chain", "ateam_chain_status", "ateam_test_abort"]);
 // as_me (D7): in a personal sign-in, run the test as the signed-in person themself. Only when the
 // person asked for it. Who a test runs as without it is the Builder's rule (TEST_RUNS_AS_AT).
 const AS_ME_INPUT_SCHEMA = {
@@ -2091,6 +2114,7 @@ export const tools = [
         },
         as_persona: AS_PERSONA_INPUT_SCHEMA,
         as_me: AS_ME_INPUT_SCHEMA,
+        on: TEST_ON_INPUT_SCHEMA,
         attachments: ATTACHMENTS_INPUT_SCHEMA,
       },
       required: ["solution_id", "skill_id", "message"],
@@ -2180,6 +2204,7 @@ export const tools = [
         },
         as_persona: AS_PERSONA_INPUT_SCHEMA,
         as_me: AS_ME_INPUT_SCHEMA,
+        on: TEST_ON_INPUT_SCHEMA,
         attachments: ATTACHMENTS_INPUT_SCHEMA,
       },
       required: ["solution_id", "message"],
@@ -2275,6 +2300,7 @@ export const tools = [
           type: "string",
           description: "The test message to classify and plan for",
         },
+        on: TEST_ON_INPUT_SCHEMA,
       },
       required: ["solution_id", "skill_id", "message"],
     },
@@ -3090,6 +3116,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         chain_id: {
           type: "string",
           description:
@@ -3138,6 +3165,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         chain_id: {
           type: "string",
           description:
@@ -3181,6 +3209,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         actor_id: {
           type: "string",
           description:
@@ -3266,6 +3295,7 @@ export const tools = [
     inputSchema: {
       type: "object",
       properties: {
+        on: POLL_ON_INPUT_SCHEMA,
         chain_id: {
           type: "string",
           description:
@@ -7715,7 +7745,7 @@ export const handlers = {
     return jobRecordIndex(answer, job_id);
   },
 
-  ateam_conversation: async ({ solution_id, message, actor_id, as_persona, as_me, attachments, wait, timeout_ms }, sid) => {
+  ateam_conversation: async ({ solution_id, message, actor_id, as_persona, as_me, attachments, on, wait, timeout_ms }, sid) => {
     // ALWAYS async on the wire. A conversation can run for minutes (auto-route
     // → worker → sub-skills), and a synchronous hold would blow past the 100s
     // Cloudflare edge limit → 524. So we kick off, return the chain id (job_id)
@@ -7723,21 +7753,24 @@ export const handlers = {
     // accepted for back-compat but no longer hold the HTTP request open.
     // Files go as dev-app sends them (src/testAttachments.js), checked before any request.
     const files = await prepareTestAttachments(attachments);
-    const body = { message, async: true, ...(actor_id ? { actor_id } : {}), ...(as_persona ? { as_persona } : {}), ...(as_me === true ? { as_me: true } : {}), ...(files ? { attachments: files } : {}) };
+    const body = { message, async: true, ...(actor_id ? { actor_id } : {}), ...(as_persona ? { as_persona } : {}), ...(as_me === true ? { as_me: true } : {}), ...(on === "live" ? { on: "live" } : {}), ...(files ? { attachments: files } : {}) };
     const kickoff = await post(apiPath`/deploy/solutions/${solution_id}/test`, body, sid, { timeoutMs: 15_000 });
+    rememberTestVersion(testVersionScope(sid), kickoff);
     // The CHAIN id — not a single job id — is the conversation's identity and
     // what you poll. The Builder returns it as chain_id (falls back to the
     // root job id only if an older Builder didn't send one).
     const chainId = kickoff?.chain_id || kickoff?.chainId || kickoff?.job_id || kickoff?.jobId || null;
+    // Ran in the test version: the poll commands say so, so they find the job even after this server restarts.
+    const onTv = kickoff?.ran_in === "test_version" ? ', on: "test_version"' : "";
     return {
       ...kickoff,
       chain_id: chainId,
       _poll: chainId
         ? {
             _note: "Conversation started (async). The reply is NOT in this response — poll the CHAIN for it.",
-            slim: `ateam_chain_status(chain_id: "${chainId}")  → cheap chip-quick poll; loop ~2s until chain_done===true (whole chain terminal, not just one job). Then read result.`,
+            slim: `ateam_chain_status(chain_id: "${chainId}"${onTv})  → cheap chip-quick poll; loop ~2s until chain_done===true (whole chain terminal, not just one job). Then read result.`,
             waiting_on_the_user: WAITING_ON_THE_USER,
-            full: `ateam_get_chain(job_id: "${chainId}")  → full tree + per-job detail (heavier; use once, not in a poll loop)`,
+            full: `ateam_get_chain(job_id: "${chainId}"${onTv})  → full tree + per-job detail (heavier; use once, not in a poll loop)`,
             // It said "ateam_conversation(actor_id: …) to continue the thread"
             // (a793b34): actor_id continues nothing (CONVERSATION_CONTINUES).
             continue: "ateam_conversation(solution_id, message). " + CONVERSATION_CONTINUES + " " + REPLY_WINDOW,
@@ -7853,7 +7886,7 @@ export const handlers = {
     }
   },
 
-  ateam_test_skill: async ({ solution_id, skill_id, message, wait, wait_for, chain_timeout_ms, actor_id, as_persona, as_me, attachments }, sid) => {
+  ateam_test_skill: async ({ solution_id, skill_id, message, wait, wait_for, chain_timeout_ms, actor_id, as_persona, as_me, attachments, on }, sid) => {
     // Resolve wait mode. Priority: wait_for (new explicit form) > wait (legacy).
     // wait:false  → "never"   (return job_id, no polling)
     // wait:true   → "root"    (poll root job to completion — current default)
@@ -7871,13 +7904,17 @@ export const handlers = {
     const isWireAsync = resolvedWait !== "root";
     // Files go as dev-app sends them (src/testAttachments.js), checked before any request.
     const files = await prepareTestAttachments(attachments);
-    const body = { message, ...(isWireAsync ? { async: true } : {}), ...(actor_id ? { actor_id } : {}), ...(as_persona ? { as_persona } : {}), ...(as_me === true ? { as_me: true } : {}), ...(files ? { attachments: files } : {}) };
+    const body = { message, ...(isWireAsync ? { async: true } : {}), ...(actor_id ? { actor_id } : {}), ...(as_persona ? { as_persona } : {}), ...(as_me === true ? { as_me: true } : {}), ...(on === "live" ? { on: "live" } : {}), ...(files ? { attachments: files } : {}) };
     const kickoffTimeoutMs = isWireAsync ? 15_000 : 90_000;
     const kickoff = await post(apiPath`/deploy/solutions/${solution_id}/skills/${skill_id}/test`, body, sid, { timeoutMs: kickoffTimeoutMs });
+    rememberTestVersion(testVersionScope(sid), kickoff);
 
     if (resolvedWait === "never" || resolvedWait === "root") {
-      // Back-compat path: kickoff response is the same shape callers see today.
-      return kickoff;
+      // Back-compat path: kickoff response is the same shape callers see today, plus where to poll when it ran in the
+      // test version (so a poll after this server restarts still finds it).
+      return kickoff?.ran_in === "test_version"
+        ? { ...kickoff, poll_with: { on: "test_version", note: 'Pass on: "test_version" to ateam_test_status, ateam_chain_status, ateam_get_chain and ateam_test_abort for this job.' } }
+        : kickoff;
     }
 
     // wait_for:"chain" — poll the chain tree until every job is terminal.
@@ -7916,7 +7953,7 @@ export const handlers = {
     }
     return {
       ok: false,
-      error: `Chain wait timed out after ${totalTimeoutMs}ms — some jobs are still running. Increase chain_timeout_ms or poll manually via ateam_test_status(include_chain:true).`,
+      error: `Chain wait timed out after ${totalTimeoutMs}ms — some jobs are still running. Increase chain_timeout_ms or poll manually via ateam_test_status(include_chain:true${kickoff?.ran_in === "test_version" ? ', on: "test_version"' : ""}).`,
       job_id: rootJobId,
       wait_for: "chain",
       chain: lastChain,
@@ -8038,7 +8075,7 @@ export const handlers = {
     };
   },
 
-  ateam_test_pipeline: async ({ solution_id, skill_id, message }, sid) => {
+  ateam_test_pipeline: async ({ solution_id, skill_id, message, on }, sid) => {
     // NEVER INTERPOLATE undefined INTO A PATH. Omitting skill_id produced a
     // request to /skills/undefined/test-pipeline, so the server answered about
     // a skill literally named "undefined" — the caller then hunts a routing
@@ -8050,7 +8087,8 @@ export const handlers = {
       );
     }
     if (!message) throw new Error("ateam_test_pipeline needs message — the utterance to run through the pipeline.");
-    return post(apiPath`/deploy/solutions/${solution_id}/skills/${skill_id}/test-pipeline`, { message }, sid, { timeoutMs: 30_000 });
+    // Once the workspace is live it reads the TEST VERSION's skill (the change being built) unless on: "live" (stage 5E).
+    return post(apiPath`/deploy/solutions/${solution_id}/skills/${skill_id}/test-pipeline`, { message, ...(on === "live" ? { on: "live" } : {}) }, sid, { timeoutMs: 30_000 });
   },
 
   ateam_test_voice: async ({ solution_id, messages, phone_number, skill_slug, timeout_ms }, sid) => {
@@ -10175,7 +10213,7 @@ export async function handleToolCall(name, args, sessionId) {
   }
 
   try {
-    let result = await handler(args, sessionId);
+    let result = await (POLL_ON_TOOLS.has(name) ? withPollOn(args?.on, () => handler(args, sessionId)) : handler(args, sessionId));
     // A personal sign-in session: every answer leads with where the work happens (Arie, 2026-11-05). Its
     // first field, so content[0] stays the one JSON result every consumer parses.
     if (grantOfSession(sessionId) && result && typeof result === "object" && !Array.isArray(result)) {
