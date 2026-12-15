@@ -9,33 +9,28 @@
 // or key follows its test-version jobs, and another workspace's remembered ids never touch this one's calls. Not signed in:
 // nothing is remembered or followed.
 
-const MAX_SCOPES = 500;
-const MAX_JOBS = 2000;
-const byScope = new Map(); // "<environment>|<workspace>" -> Set(job ids), oldest scope first
+// ONE RECORD PER JOB, evicted as one: a job id -> the scopes that may follow it. The cap counts JOBS (newest kept), so a
+// workspace's two scopes (its name and its key's fingerprint) never cost two places, and many other workspaces' tests evict
+// only older jobs, never a scope's whole memory at once.
+const MAX_JOBS = 20000;
+const byJob = new Map(); // job id -> Set(scopes), oldest job first
 
 const scopesOf = (scope) => (Array.isArray(scope) ? scope : [scope]).filter((x) => typeof x === "string" && x);
 
-function jobsOf(scope, create) {
-  if (typeof scope !== "string" || !scope) return null;
-  let set = byScope.get(scope);
-  if (!set && create) {
-    set = new Set();
-    byScope.set(scope, set);
-    while (byScope.size > MAX_SCOPES) byScope.delete(byScope.keys().next().value);
-  }
-  return set || null;
-}
-
 function add(scope, id) {
   if (typeof id !== "string" || !id) return;
-  for (const one of scopesOf(scope)) {
-    const set = jobsOf(one, true);
-    set.add(id);
-    while (set.size > MAX_JOBS) set.delete(set.values().next().value);
-  }
+  const scopes = scopesOf(scope);
+  if (!scopes.length) return;
+  const had = byJob.get(id);
+  byJob.delete(id); // re-insert: the newest job is kept longest
+  byJob.set(id, new Set([...(had || []), ...scopes]));
+  while (byJob.size > MAX_JOBS) byJob.delete(byJob.keys().next().value);
 }
 
-const knows = (scope, id) => scopesOf(scope).some((one) => jobsOf(one, false)?.has(id));
+const knows = (scope, id) => {
+  const owners = byJob.get(id);
+  return Boolean(owners) && scopesOf(scope).some((one) => owners.has(one));
+};
 
 /** After a test's kickoff: remember its job and chain ids when it ran in the test version. */
 export function rememberTestVersion(scope, kickoff) {
@@ -51,7 +46,7 @@ const ROUTES = [
 /** The path to call: `in=test_version` added when it reads or stops a job that ran in the test version. */
 export function followTestVersion(scope, path) {
   if (typeof path !== "string") return { path, followed: false };
-  if (!scopesOf(scope).some((one) => jobsOf(one, false)?.size)) return { path, followed: false };
+  if (!scopesOf(scope).length || !byJob.size) return { path, followed: false };
   for (const re of ROUTES) {
     const m = path.match(re);
     if (!m) continue;
@@ -73,4 +68,4 @@ export function learnFromAnswer(scope, data, depth = 0) {
   }
 }
 
-export function _resetTestVersionJobs() { byScope.clear(); }
+export function _resetTestVersionJobs() { byJob.clear(); }

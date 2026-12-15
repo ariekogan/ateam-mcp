@@ -67,3 +67,14 @@ test("a key whose workspace lookup failed still follows its test-version jobs fr
     for (const s of ["kick", "poll", "stranger"]) clearSession(s);
   }
 });
+
+// Review round 3 of PR 127: the cap counts jobs, not scopes, so many other workspaces' tests never evict a workspace's memory.
+test("many other workspaces' tests do not evict an earlier workspace's job", () => {
+  _resetTestVersionJobs();
+  const mine = ["prod|ws:A", "prod|key:a"];
+  rememberTestVersion(mine, { ran_in: "test_version", chain_id: "cA" });
+  for (let i = 0; i < 1000; i++) rememberTestVersion([`prod|ws:W${i}`, `prod|key:k${i}`], { ran_in: "test_version", chain_id: `c${i}`, job_id: `j${i}` });
+  assert.equal(followTestVersion(mine, "/deploy/jobs/cA/chain").followed, true);
+  assert.equal(followTestVersion(["prod|ws:W1"], "/deploy/jobs/cA/chain").followed, false, "never another workspace's job");
+  assert.equal(followTestVersion([], "/deploy/jobs/cA/chain").followed, false);
+});
