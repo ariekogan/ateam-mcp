@@ -1661,7 +1661,7 @@ async function personaCall(fn) {
 
 /**
  * A Versions call (ateam_versions, ateam_make_live, ateam_go_back). Core's refusal comes back with its code and words
- * (PERSONAL_SIGN_IN_REQUIRED, OWNER_ONLY_FROM_AGENT, STALE_CANDIDATE, GO_BACK_UNSAFE, ...) as the result. A call that got
+ * (PERSONAL_SIGN_IN_REQUIRED, ADMIN_AGENTS_OFF, NOT_ALLOWED, STALE_CANDIDATE, GO_BACK_UNSAFE, ...) as the result. A call that got
  * no answer in time is NOT a "no": the release may have started, so it says to look before asking again.
  * Core answers an agent's make-live within 40 s ("updating" when it still installs); this waits a little longer for the hops.
  */
@@ -3919,7 +3919,7 @@ export const tools = [
     description:
       "GONE on a platform with versions (the A-Team test version): it answers RELEASE_ONLY and changes nothing. Nothing goes live by merging dev into main any more. " +
       "Each deploy (ateam_build_and_run) lands in the workspace's test version as the next CANDIDATE. To make one live: ateam_versions lists the candidates, " +
-      "then ateam_make_live(candidate) when the workspace OWNER is signed in as themself (personal sign-in) and said so; otherwise the owner or an admin makes it live in the A-Team app. " +
+      "then ateam_make_live(candidate) when the workspace's OWNER or an ADMIN is signed in as themself (personal sign-in) and said so; otherwise the owner or an admin makes it live in the A-Team app. " +
       "GitHub's main then follows what is live by itself, tagged release-<n>. Never edit the version in solution.json: each release that goes live makes it X.(Y+1).0.",
     inputSchema: {
       type: "object",
@@ -3945,8 +3945,9 @@ export const tools = [
     },
   },
   // ─── VERSIONS: what is live, the candidates waiting, Make it live, Go back (Core services/workspaceRelease.js) ───
-  // The workspace's own Versions page, for the OWNER's own agent (Arie, 2026-12-15). Core decides who may (releaseDoor):
-  // reading needs an owner or admin; making live and going back need the owner signed in as themself (personal sign-in).
+  // The workspace's own Versions page, for the OWNER's own agent (Arie, 2026-12-15) and an ADMIN's (2026-12-16, while the owner
+  // leaves Versions > AI agents on, the default). Core decides who may (releaseDoor): reading needs an owner or admin; making live
+  // and going back need that person signed in as themself (personal sign-in).
   {
     name: "ateam_versions",
     core: true,
@@ -3962,9 +3963,10 @@ export const tools = [
     name: "ateam_make_live",
     core: true,
     description:
-      "MAKE ONE CANDIDATE LIVE for everyone, exactly the one named (never a newer one). Only the workspace OWNER, signed in as themself in this agent (personal sign-in), " +
-      "and only when the owner asked for it in this chat: a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED), an admin makes it live in the A-Team app. " +
-      "First ateam_versions: name the candidate's number (`seq`), and tell the owner which version it is. A stale candidate is refused: deploy again. " +
+      "MAKE ONE CANDIDATE LIVE for everyone, exactly the one named (never a newer one). Only the workspace's OWNER or an ADMIN, signed in as themself in this agent " +
+      "(personal sign-in), and only when that person asked for it in this chat: a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED); an admin's agent is " +
+      "refused while the owner has switched it off (ADMIN_AGENTS_OFF: make it live in the A-Team app). " +
+      "First ateam_versions: name the candidate's number (`seq`), and tell the person which version it is. A stale candidate is refused: deploy again. " +
       "People see a short \"Updating\" while it installs; their messages wait, records stay. Waits up to about a minute: `state` \"up to date\" = live; " +
       "\"updating\" = still installing, \"waiting: ...\" = it will start when the workspace is free (ateam_versions shows when it lands). Every call is in the workspace's audit log and activity log.",
     inputSchema: {
@@ -3979,8 +3981,9 @@ export const tools = [
     name: "ateam_go_back",
     core: true,
     description:
-      "GO BACK to an earlier release: it runs live again for everyone; the workspace's records are kept. Only the workspace OWNER, signed in as themself in this agent " +
-      "(personal sign-in), and only when the owner asked for it in this chat. First ateam_versions: name a release from `history` that is `restorable`. " +
+      "GO BACK to an earlier release: it runs live again for everyone; the workspace's records are kept. Only the workspace's OWNER or an ADMIN, signed in as themself " +
+      "in this agent (personal sign-in), and only when that person asked for it in this chat (an admin's while the owner leaves it on: ADMIN_AGENTS_OFF otherwise). " +
+      "First ateam_versions: name a release from `history` that is `restorable`. " +
       "Refused when going back is not safe for the data (GO_BACK_UNSAFE, with why): fix forward instead, with a new candidate. " +
       "Waits up to about a minute, like ateam_make_live. Every call is in the workspace's audit log and activity log.",
     inputSchema: {
@@ -4346,7 +4349,7 @@ export const TOOL_SAFETY = Object.freeze({
     "ateam_github_promote", "ateam_github_sync_from_main", "ateam_github_rollback",
     // Renumbers what runs to the next major; it cannot be taken back.
     "ateam_switch_major_version",
-    // Change what runs live for everyone (the owner's personal sign-in only; Core decides).
+    // Change what runs live for everyone (the owner's or an admin's personal sign-in only; Core decides).
     "ateam_make_live", "ateam_go_back",
     "ateam_sync_all", "ateam_test_abort",
     // A test persona's roles replaced, or the persona removed.
@@ -4415,8 +4418,8 @@ export const AGENT_EXPOSURE = Object.freeze({
     "ateam_upload_connector_files",
     // The session workspace for an outside agent with no shell: its own clone, for the length of a chat.
     "ateam_workspace_open", "ateam_workspace_exec", "ateam_workspace_status", "ateam_workspace_save", "ateam_workspace_close",
-    // Change what runs live: only the workspace owner's OWN agent, signed in as the owner, may (Core releaseDoor). The
-    // in-product builder is never that sign-in, so it is not shown these; it tells the owner which candidate to make live.
+    // Change what runs live: only the OWN agent of the workspace's owner or an admin, signed in as themself, may (Core releaseDoor).
+    // The in-product builder is never that sign-in, so it is not shown these; it tells the owner which candidate to make live.
     "ateam_make_live", "ateam_go_back",
   ],
   all: [
@@ -7966,7 +7969,7 @@ export const handlers = {
   },
 
   // Versions (Builder /deploy/versions → Core cp.admin_api): a refusal with a code and words (PERSONAL_SIGN_IN_REQUIRED,
-  // OWNER_ONLY_FROM_AGENT, STALE_CANDIDATE, GO_BACK_UNSAFE, …) is handed over as Core said it. Never retried: a make-live
+  // ADMIN_AGENTS_OFF, NOT_ALLOWED, STALE_CANDIDATE, GO_BACK_UNSAFE, …) is handed over as Core said it. Never retried: a make-live
   // that timed out may still have gone live, so the answer says to look with ateam_versions.
   ateam_versions: async (_args, sid) => versionsCall(() => get("/deploy/versions", sid, { timeoutMs: 30000, retries: 0 })),
   ateam_make_live: async ({ candidate }, sid) => {

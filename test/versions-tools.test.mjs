@@ -1,4 +1,5 @@
-// ateam_versions / ateam_make_live / ateam_go_back — the workspace's Versions for the OWNER's own agent (Arie, 2026-12-15).
+// ateam_versions / ateam_make_live / ateam_go_back — the workspace's Versions for the OWNER's own agent (Arie, 2026-12-15) and an
+// ADMIN's (2026-12-16, while the owner leaves Versions > AI agents on).
 // Behavioural: the real dispatcher against a local server playing the Builder. Core decides who may (releaseDoor); this
 // pins what the tools send, that only the number goes, that a refusal comes back with its code and words, and that a call
 // with no answer in time says to look before asking again (it may have gone live).
@@ -44,12 +45,13 @@ test("the three tools are advertised and classified: reading is read, making liv
   assert.ok(TOOL_SAFETY.read.includes("ateam_versions"));
   assert.ok(TOOL_SAFETY.destructive.includes("ateam_make_live"));
   assert.ok(TOOL_SAFETY.destructive.includes("ateam_go_back"));
-  assert.ok(AGENT_EXPOSURE.outside_only.includes("ateam_make_live"), "the in-product builder is never the owner's own sign-in");
+  assert.ok(AGENT_EXPOSURE.outside_only.includes("ateam_make_live"), "the in-product builder is never a person's own sign-in");
   assert.ok(AGENT_EXPOSURE.outside_only.includes("ateam_go_back"));
   const live = tools.find((x) => x.name === "ateam_make_live");
   assert.deepEqual(live.inputSchema.required, ["candidate"]);
-  assert.match(live.description, /OWNER, signed in as themself/);
-  assert.match(live.description, /owner asked for it/);
+  assert.match(live.description, /OWNER or an ADMIN, signed in as themself/);
+  assert.match(live.description, /ADMIN_AGENTS_OFF/);
+  assert.match(live.description, /that person asked for it/);
   const promote = tools.find((x) => x.name === "ateam_github_promote");
   assert.match(promote.description, /^GONE/);
   assert.match(promote.description, /ateam_make_live/);
