@@ -18,9 +18,9 @@ import { createServer } from "../src/server.js";
 // The session workspace is for an outside agent with no shell; the in-product Builder has its own (dev.*).
 const WORKSPACE = ["ateam_workspace_open", "ateam_workspace_exec", "ateam_workspace_status", "ateam_workspace_save", "ateam_workspace_close"];
 const SOURCE_WRITING = ["ateam_github_write", "ateam_github_patch", "ateam_patch", "ateam_upload_connector", "ateam_upload_connector_files"];
-// Changing what runs live: only the own agent of the workspace's owner or an admin, signed in as themself, may (Core releaseDoor);
+// Changing what runs live, or the test version's data: only the own agent of the workspace's owner or an admin, signed in as themself;
 // the in-product builder is never that sign-in, so it is not shown them.
-const RELEASE = ["ateam_make_live", "ateam_go_back"];
+const RELEASE = ["ateam_make_live", "ateam_go_back", "ateam_refresh_test_data"];
 
 test("every tool is labeled exactly once, and the table names only real tools", () => {
   const names = new Set(tools.map((t) => t.name));
