@@ -324,7 +324,7 @@ function buildToolTable() {
     "| List shipped versions | `ateam_github_list_versions(solution_id)` |",
     "| Versions of this workspace (platform with versions): live release, candidates, history | `ateam_versions` |",
     "| Make a candidate live / go back (the workspace's owner or an admin, signed in as themself) | `ateam_make_live(candidate)` / `ateam_go_back(release)`; anyone else: in the A-Team app |",
-    "| How old the test version's data is / copy it again from live (the same sign-in) | `ateam_versions` (`test_data.ended_at`) / `ateam_refresh_test_data`; anyone else: in the A-Team app |",
+    "| How old the test version's data is / copy it again from live (the same sign-in) | `ateam_versions` (`test_data.ended_at`) / `ateam_refresh_test_data` (`confirm:true` after the person said yes); anyone else: in the A-Team app |",
   ].join("\n");
 }
 

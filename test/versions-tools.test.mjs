@@ -115,21 +115,28 @@ test("a refusal in a 200 answer is handed over as it is, never NO_ANSWER (SIL ro
 test("ateam_refresh_test_data is advertised for outside agents only, sends nothing but the call, and hands refusals back", async () => {
   const t = tools.find((x) => x.name === "ateam_refresh_test_data");
   assert.ok(t);
-  assert.deepEqual(t.inputSchema.required, []);
+  assert.deepEqual(t.inputSchema.required, ["confirm"]);
   assert.match(t.description, /OWNER or an ADMIN, signed in as themself/);
+  assert.match(t.description, /confirm:true only after they said yes/);
   assert.match(t.description, /test_data\.ended_at/);
   assert.ok(AGENT_EXPOSURE.outside_only.includes("ateam_refresh_test_data"));
   assert.ok(TOOL_SAFETY.destructive.includes("ateam_refresh_test_data"), "records made by earlier tries are replaced");
   assert.match(tools.find((x) => x.name === "ateam_versions").description, /ended_at` = WHEN IT WAS COPIED/);
+  // Without the person's yes (confirm:true), nothing leaves.
+  for (const args of [{}, { confirm: false }, { confirm: "true" }]) {
+    const no = await run("ateam_refresh_test_data", args);
+    assert.deepEqual([no.out.ok, no.out.code, seen.length], [false, "CONFIRM_REQUIRED", 0], JSON.stringify(args));
+    assert.match(no.out.error, /Nothing was sent/);
+  }
   reply = { body: { ok: true, started: true } };
-  const { out } = await run("ateam_refresh_test_data", { tenant: "other", copy: "tc-x" });
+  const { out } = await run("ateam_refresh_test_data", { confirm: true, tenant: "other", copy: "tc-x" });
   assert.deepEqual([out.ok, out.started, out._where?.tenant], [true, true, "tenanta"], "says which workspace it acted on");
   assert.deepEqual([seen[0].method, seen[0].url, seen[0].body], ["POST", "/deploy/versions/refresh-test-data", {}]);
   reply = { status: 409, body: { ok: false, code: "TEST_VERSION_BUSY", error: "being made from what is live", hint: "later" } };
-  const busy = await run("ateam_refresh_test_data", {});
+  const busy = await run("ateam_refresh_test_data", { confirm: true });
   assert.deepEqual([busy.out.code, busy.out.http_status, seen.length], ["TEST_VERSION_BUSY", 409, 1]);
   reply = { body: {} };
-  const odd = await run("ateam_refresh_test_data", {});
+  const odd = await run("ateam_refresh_test_data", { confirm: true });
   assert.equal(odd.out.code, "NO_ANSWER");
   assert.match(odd.out.error, /copy may have started/);
   assert.doesNotMatch(odd.out.error, /going live/);

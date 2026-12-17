@@ -4004,13 +4004,23 @@ export const tools = [
     description:
       "REFRESH THE TEST DATA: the workspace's test version takes a new copy of the live business data (records, skill stores, connector " +
       "files), so the next try runs on today's records. Live is never touched. Only the workspace's OWNER or an ADMIN, signed in as themself " +
-      "in this agent (personal sign-in), and only when that person asked for it in this chat: a workspace key alone is refused " +
-      "(PERSONAL_SIGN_IN_REQUIRED). First ateam_versions: `test_data.ended_at` says how old the copy is now. " +
+      "in this agent (personal sign-in): a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED). It replaces the test version's records, " +
+      "so ask the person first: pass confirm:true only after they said yes in this chat; without it nothing is sent (CONFIRM_REQUIRED). " +
+      "First ateam_versions: `test_data.ended_at` says how old the copy is now. " +
       "Starts in the background and answers at once (`started`); it takes a few minutes, and no try runs meanwhile: ateam_versions shows " +
       "`test_data.state` \"copying\" until it is \"ready\". Refused while something else changes the test version (TEST_VERSION_BUSY: a build, " +
       "its making from live, or another refresh; try again in a few minutes) or when there is none yet (NO_TEST_VERSION). " +
       "Every call is in the workspace's audit log.",
-    inputSchema: { type: "object", properties: {}, required: [] },
+    inputSchema: {
+      type: "object",
+      properties: {
+        confirm: {
+          type: "boolean",
+          description: "REQUIRED. Exactly true, and only after the person said yes to replacing the test version's records. Anything else refuses the call and sends nothing.",
+        },
+      },
+      required: ["confirm"],
+    },
   },
   {
     name: "ateam_github_sync_from_main",
@@ -8003,8 +8013,20 @@ export const handlers = {
     return versionsCall(() => post("/deploy/versions/go-back", { release }, sid, { timeoutMs: VERSIONS_WAIT_MS, retries: 0 }));
   },
   // Starts the copy and answers at once; sent once (a refresh that timed out may have started: ateam_versions shows test_data.state).
-  ateam_refresh_test_data: async (_args, sid) => versionsCall(() => post("/deploy/versions/refresh-test-data", {}, sid, { timeoutMs: 30000, retries: 0 }),
-    "The copy may have started: call ateam_versions (test_data.state) before asking again."),
+  ateam_refresh_test_data: async ({ confirm } = {}, sid) => {
+    // No tool can see the chat: the person's yes is the agent's to ask for (the description), confirm:true is its statement that
+    // it did, and nothing leaves without it. Core still refuses anyone but the owner or an admin signed in as themself.
+    if (confirm !== true) {
+      return {
+        ok: false,
+        code: "CONFIRM_REQUIRED",
+        error: "Nothing was sent. Refreshing replaces the test version's records (what earlier tries made goes; live is never touched). " +
+          "Ask the person; call again with confirm:true only after they said yes.",
+      };
+    }
+    return versionsCall(() => post("/deploy/versions/refresh-test-data", {}, sid, { timeoutMs: 30000, retries: 0 }),
+    "The copy may have started: call ateam_versions (test_data.state) before asking again.");
+  },
 
   ateam_test_skill: async ({ solution_id, skill_id, message, wait, wait_for, chain_timeout_ms, actor_id, as_persona, as_me, attachments, on }, sid) => {
     // Resolve wait mode. Priority: wait_for (new explicit form) > wait (legacy).
