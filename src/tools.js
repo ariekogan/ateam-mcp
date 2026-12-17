@@ -415,6 +415,21 @@ export const MCP_VERSION = (() => {
 // Builder under the edge's limit. The caller's hop to a hosted ateam-mcp has
 // the same limit, and polling here does nothing for it: see "The hosted call's
 // budget" below.
+/**
+ * THE TEST VERSION COULD NOT TAKE THE CHANGE NOW (the Builder's deploy door refused before any step: `nothing_changed`), from
+ * its answer, a thrown answer's body, or the async job that carries it. → the refusal as the agent needs it to tell the person
+ * why and when to try again (Core's code and words, the making's progress), or null for anything else.
+ */
+export function deployRefusalOf(answer) {
+  if (!answer || answer.ok !== false || answer.nothing_changed !== true) return null;
+  return {
+    refused: true, code: answer.code, error: answer.error || answer.message,
+    ...(answer.retry && { retry: answer.retry }),
+    ...(answer.making && { making: true }),
+    ...(answer.making_progress && { making_progress: answer.making_progress }),
+  };
+}
+
 /** The Builder has no such job, or none could be reached: a final answer, never "still running". */
 function jobNotFound(jobId, label) {
   return {
@@ -5738,13 +5753,15 @@ async function runBuildAndRun({ solution_id: solIdArg, solution: solutionArg, sk
   try {
     // Try sync first (fast for small solutions)
     deploy = await post("/deploy/solution", deployBody, sid, { timeoutMs: 120_000 });
-    phases.push({ phase: "deploy", status: deploy.ok ? "done" : "failed" });
+    phases.push({ phase: "deploy", status: deploy.ok ? "done" : deployRefusalOf(deploy) ? "refused" : "failed" });
   } catch (err) {
     // A VERDICT IS NOT A TIMEOUT. isTimeoutError counts every 502, so a 502
     // whose body named what failed was re-POSTed in async mode. Only a
     // failure with no verdict may move to the async door.
     if (!isTimeoutError(err) || jsonVerdictOf(err.body)) {
-      return { ok: false, phase: "deployment", phases, error: err.message, validation_warnings: validation.warnings || [] };
+      const refusal = deployRefusalOf(jsonBodyOf(err.body));
+      if (refusal) phases.push({ phase: "deploy", status: "refused" });
+      return { ok: false, phase: "deployment", phases, error: err.message, ...refusal, validation_warnings: validation.warnings || [] };
     }
 
     // Timeout → retry with async mode + polling
@@ -5768,7 +5785,7 @@ async function runBuildAndRun({ solution_id: solIdArg, solution: solutionArg, sk
             const job = await get(jobPath, sid);
             if (job.status === 'done' || job.status === 'failed') {
               deploy = job;
-              phases.push({ phase: "deploy", status: job.status });
+              phases.push({ phase: "deploy", status: deployRefusalOf(job) ? "refused" : job.status });
               break;
             }
           } catch (err) {
@@ -5791,13 +5808,17 @@ async function runBuildAndRun({ solution_id: solIdArg, solution: solutionArg, sk
   }
 
   if (!deploy.ok) {
+    const refusal = deployRefusalOf(deploy);
     return {
       ok: false,
       phase: "deployment",
       phases,
+      ...refusal,
       deploy,
       validation_warnings: validation.warnings || [],
-      message: "Deployment returned an error. See deploy details above.",
+      message: refusal
+        ? "Refused before anything changed: the test version cannot take a change right now (error says why). Deploy again later."
+        : "Deployment returned an error. See deploy details above.",
     };
   }
 
