@@ -4004,8 +4004,9 @@ export const tools = [
     description:
       "REFRESH THE TEST DATA: the workspace's test version takes a new copy of the live business data (records, skill stores, connector " +
       "files), so the next try runs on today's records. Live is never touched. Only the workspace's OWNER or an ADMIN, signed in as themself " +
-      "in this agent (personal sign-in): a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED). It replaces the test version's records, " +
-      "so ask the person first: pass confirm:true only after they said yes in this chat; without it nothing is sent (CONFIRM_REQUIRED). " +
+      "in this agent (personal sign-in): a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED). It replaces the test version's records " +
+      "(what earlier tries made goes), so ask the person before you call it. This tool cannot see the chat: it does not check that they " +
+      "agreed, it only requires confirm:true (without it nothing is sent: CONFIRM_REQUIRED), and it is marked destructive, so your client may ask them too. " +
       "First ateam_versions: `test_data.ended_at` says how old the copy is now. " +
       "Starts in the background and answers at once (`started`); it takes a few minutes, and no try runs meanwhile: ateam_versions shows " +
       "`test_data.state` \"copying\" until it is \"ready\". Refused while something else changes the test version (TEST_VERSION_BUSY: a build, " +
@@ -4016,7 +4017,7 @@ export const tools = [
       properties: {
         confirm: {
           type: "boolean",
-          description: "REQUIRED. Exactly true, and only after the person said yes to replacing the test version's records. Anything else refuses the call and sends nothing.",
+          description: "REQUIRED. Exactly true: you state that the person agreed to replacing the test version's records (the tool cannot check it). Anything else refuses the call and sends nothing.",
         },
       },
       required: ["confirm"],
@@ -8014,8 +8015,9 @@ export const handlers = {
   },
   // Starts the copy and answers at once; sent once (a refresh that timed out may have started: ateam_versions shows test_data.state).
   ateam_refresh_test_data: async ({ confirm } = {}, sid) => {
-    // No tool can see the chat: the person's yes is the agent's to ask for (the description), confirm:true is its statement that
-    // it did, and nothing leaves without it. Core still refuses anyone but the owner or an admin signed in as themself.
+    // No tool can see the chat, so nothing here claims the person agreed: confirm:true is the agent's own statement (the
+    // description asks it to ask first), the tool is marked destructive for the client's own prompt, and nothing leaves without
+    // it. Core still refuses anyone but the owner or an admin signed in as themself (final review round 2).
     if (confirm !== true) {
       return {
         ok: false,

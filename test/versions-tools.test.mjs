@@ -117,7 +117,8 @@ test("ateam_refresh_test_data is advertised for outside agents only, sends nothi
   assert.ok(t);
   assert.deepEqual(t.inputSchema.required, ["confirm"]);
   assert.match(t.description, /OWNER or an ADMIN, signed in as themself/);
-  assert.match(t.description, /confirm:true only after they said yes/);
+  assert.match(t.description, /ask the person before you call it/);
+  assert.match(t.description, /cannot see the chat: it does not check that they agreed/);
   assert.match(t.description, /test_data\.ended_at/);
   assert.ok(AGENT_EXPOSURE.outside_only.includes("ateam_refresh_test_data"));
   assert.ok(TOOL_SAFETY.destructive.includes("ateam_refresh_test_data"), "records made by earlier tries are replaced");
