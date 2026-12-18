@@ -79,8 +79,28 @@ const sessions = new Map();
 const toolCall = new AsyncLocalStorage(); // { sessionId, record, transport }
 
 /** Run one tool call as `sessionId` was when it arrived, on the transport its server was built for. */
-export function runToolCall(sessionId, fn, { transport = null } = {}) {
-  return toolCall.run({ sessionId, record: sessions.get(sessionId) || null, transport }, fn);
+export function runToolCall(sessionId, fn, { transport = null, build = null } = {}) {
+  return toolCall.run({ sessionId, record: sessions.get(sessionId) || null, transport, build: callBuild(sessionId, build) }, fn);
+}
+
+/**
+ * THE BUILD A CALL BELONGS TO. A-Team Core changes a workspace's test version one build at a time, and names the build of
+ * its own job's call (`_adas_build`, Core's apps/backend/utils/callerContext.js BUILD_ARG); this server sends it on to the
+ * Builder as `x-adas-build` (headers), as Core's own calls to the Builder do. Without it the builder's tool calls held the
+ * test version as "direct" and the same build's next save was refused. Taken only from Core itself: a session owned by the
+ * platform principal (ateam-proxy-mcp). Anyone else's `_adas_build` is ignored, and the argument never reaches a tool.
+ */
+const BUILD_NAME = /^build:[A-Za-z0-9_.:@-]{1,200}$/;
+function callBuild(sessionId, build) {
+  if (typeof build !== "string" || !BUILD_NAME.test(build)) return null;
+  return sessionOwners.get(sessionId) === PLATFORM_PRINCIPAL ? build : null;
+}
+
+/** The current tool call's arguments without `_adas_build`, and the build it named (runToolCall decides whether it counts). */
+export function takeBuildArg(args) {
+  if (!args || typeof args !== "object" || !Object.hasOwn(args, "_adas_build")) return { args, build: null };
+  const { _adas_build: build, ...rest } = args;
+  return { args: rest, build: typeof build === "string" ? build : null };
 }
 
 /**
@@ -1283,7 +1303,15 @@ function headers(sessionId) {
   // both. Adds no authority: Core resolves the actor INSIDE the authenticated
   // tenant and 401s if it is not there.
   if (session?.context?.actorId) h["X-ADAS-ACTOR-ID"] = session.context.actorId;
+  const build = buildOfCall(sessionId);
+  if (build) h["x-adas-build"] = build;
   return h;
+}
+
+/** The build the current tool call of `sessionId` belongs to (callBuild), or null. */
+function buildOfCall(sessionId) {
+  const call = toolCall.getStore();
+  return call && call.sessionId === sessionId ? call.build || null : null;
 }
 
 // Core's own wording, and the only free-text form trusted: the actor's name in
