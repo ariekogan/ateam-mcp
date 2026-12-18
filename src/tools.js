@@ -45,7 +45,7 @@ const STAMP_WHERE_TOOLS = new Set([
   "ateam_delete_skill", "ateam_delete_connector", "ateam_delete_solution",
   "ateam_github_patch", "ateam_github_write", "ateam_github_push",
   "ateam_github_promote", "ateam_github_rollback", "ateam_switch_major_version",
-  "ateam_versions", "ateam_make_live", "ateam_go_back",
+  "ateam_versions", "ateam_make_live", "ateam_go_back", "ateam_refresh_test_data",
   "ateam_test_skill", "ateam_test_pipeline", "ateam_test_connector", "ateam_test_notification",
   "ateam_verify_surface",
   "ateam_workspace_save", "ateam_workspace_close",
@@ -415,6 +415,21 @@ export const MCP_VERSION = (() => {
 // Builder under the edge's limit. The caller's hop to a hosted ateam-mcp has
 // the same limit, and polling here does nothing for it: see "The hosted call's
 // budget" below.
+/**
+ * THE TEST VERSION COULD NOT TAKE THE CHANGE NOW (the Builder's deploy door refused before any step: `nothing_changed`), from
+ * its answer, a thrown answer's body, or the async job that carries it. → the refusal as the agent needs it to tell the person
+ * why and when to try again (Core's code and words, the making's progress), or null for anything else.
+ */
+export function deployRefusalOf(answer) {
+  if (!answer || answer.ok !== false || answer.nothing_changed !== true) return null;
+  return {
+    refused: true, code: answer.code, error: answer.error || answer.message,
+    ...(answer.retry && { retry: answer.retry }),
+    ...(answer.making && { making: true }),
+    ...(answer.making_progress && { making_progress: answer.making_progress }),
+  };
+}
+
 /** The Builder has no such job, or none could be reached: a final answer, never "still running". */
 function jobNotFound(jobId, label) {
   return {
@@ -1660,24 +1675,25 @@ async function personaCall(fn) {
 }
 
 /**
- * A Versions call (ateam_versions, ateam_make_live, ateam_go_back). Core's refusal comes back with its code and words
+ * A Versions call (ateam_versions, ateam_make_live, ateam_go_back, ateam_refresh_test_data). Core's refusal comes back with its code and words
  * (PERSONAL_SIGN_IN_REQUIRED, ADMIN_AGENTS_OFF, NOT_ALLOWED, STALE_CANDIDATE, GO_BACK_UNSAFE, ...) as the result. A call that got
  * no answer in time is NOT a "no": the release may have started, so it says to look before asking again.
  * Core answers an agent's make-live within 40 s ("updating" when it still installs); this waits a little longer for the hops.
  */
 const VERSIONS_WAIT_MS = 50_000;
-async function versionsCall(fn) {
+const MAY_STILL_GO_LIVE = "It may still be going live: call ateam_versions to see what is live before asking again.";
+async function versionsCall(fn, mayStill = MAY_STILL_GO_LIVE) {
   try {
     const out = await fn();
     // Only "ok: true" is a success, and an explicit refusal ("ok: false" with its code or words) is handed over as it is. An empty
     // or odd answer confirms nothing, so it is never reported as done.
     if (out && typeof out === "object" && (out.ok === true || (out.ok === false && (out.code || out.error)))) return out;
-    return { ok: false, code: "NO_ANSWER", error: "No clear answer, so nothing is confirmed. It may still be going live: call ateam_versions to see what is live before asking again." };
+    return { ok: false, code: "NO_ANSWER", error: `No clear answer, so nothing is confirmed. ${mayStill}` };
   } catch (err) {
     const parsed = jsonBodyOf(err?.body);
     if (parsed && parsed.ok === false && parsed.error) return { ...parsed, http_status: err.status ?? null };
     if (isTimeoutError(err)) {
-      return { ok: false, code: "NO_ANSWER", error: "No answer in time. It may still be going live: call ateam_versions to see what is live before asking again." };
+      return { ok: false, code: "NO_ANSWER", error: `No answer in time. ${mayStill}` };
     }
     throw err;
   }
@@ -3956,6 +3972,9 @@ export const tools = [
       "WHAT IS LIVE AND WHAT WAITS. The workspace's Versions: the release running live (its version, e.g. 1.0.1), the CANDIDATES waiting to go live " +
       "(each deploy lands in the test version as the next candidate: its number `seq`, label, summary, and `stale` when live changed after it was tested), " +
       "and the history (earlier releases, `restorable` when Go back can reach them, `go_back_unsafe` when it cannot, and why). " +
+      "`test_data`: the test version's own copy of the business data, which every try runs on: its `state` (ready, copying, ...), " +
+      "`ended_at` = WHEN IT WAS COPIED (how old the records a try sees are), its counts, and `expires_after_days` (copied again by itself " +
+      "after that many idle days). Say its age when a try depends on recent records; ateam_refresh_test_data copies it again. " +
       "Read-only. Owner or admin of the workspace. Use it before ateam_make_live (to name the exact candidate) or ateam_go_back (to name the release).",
     inputSchema: { type: "object", properties: {}, required: [] },
   },
@@ -3992,6 +4011,31 @@ export const tools = [
         release: { type: "integer", minimum: 1, description: "The release's number (`seq` in ateam_versions' `history`)." },
       },
       required: ["release"],
+    },
+  },
+  {
+    name: "ateam_refresh_test_data",
+    core: true,
+    description:
+      "REFRESH THE TEST DATA: the workspace's test version takes a new copy of the live business data (records, skill stores, connector " +
+      "files), so the next try runs on today's records. Live is never touched. Only the workspace's OWNER or an ADMIN, signed in as themself " +
+      "in this agent (personal sign-in): a workspace key alone is refused (PERSONAL_SIGN_IN_REQUIRED). It replaces the test version's records " +
+      "(what earlier tries made goes), so ask the person before you call it. This tool cannot see the chat: it does not check that they " +
+      "agreed, it only requires confirm:true (without it nothing is sent: CONFIRM_REQUIRED), and it is marked destructive, so your client may ask them too. " +
+      "First ateam_versions: `test_data.ended_at` says how old the copy is now. " +
+      "Starts in the background and answers at once (`started`); it takes a few minutes, and no try runs meanwhile: ateam_versions shows " +
+      "`test_data.state` \"copying\" until it is \"ready\". Refused while something else changes the test version (TEST_VERSION_BUSY: a build, " +
+      "its making from live, or another refresh; try again in a few minutes) or when there is none yet (NO_TEST_VERSION). " +
+      "Every call is in the workspace's audit log.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        confirm: {
+          type: "boolean",
+          description: "REQUIRED. Exactly true: you state that the person agreed to replacing the test version's records (the tool cannot check it). Anything else refuses the call and sends nothing.",
+        },
+      },
+      required: ["confirm"],
     },
   },
   {
@@ -4351,6 +4395,8 @@ export const TOOL_SAFETY = Object.freeze({
     "ateam_switch_major_version",
     // Change what runs live for everyone (the owner's or an admin's personal sign-in only; Core decides).
     "ateam_make_live", "ateam_go_back",
+    // The test version's business data is replaced by a new copy from live: records earlier tries made there are gone (live untouched).
+    "ateam_refresh_test_data",
     "ateam_sync_all", "ateam_test_abort",
     // A test persona's roles replaced, or the persona removed.
     "ateam_update_test_persona", "ateam_delete_test_persona",
@@ -4421,6 +4467,8 @@ export const AGENT_EXPOSURE = Object.freeze({
     // Change what runs live: only the OWN agent of the workspace's owner or an admin, signed in as themself, may (Core releaseDoor).
     // The in-product builder is never that sign-in, so it is not shown these; it tells the owner which candidate to make live.
     "ateam_make_live", "ateam_go_back",
+    // The same sign-in replaces the test version's business data (Refresh test data); the in-product builder never holds it.
+    "ateam_refresh_test_data",
   ],
   all: [
     "ateam_bootstrap", "ateam_auth", "ateam_switch_workspace", "ateam_get_spec", "ateam_get_workflows", "ateam_get_examples",
@@ -5705,13 +5753,15 @@ async function runBuildAndRun({ solution_id: solIdArg, solution: solutionArg, sk
   try {
     // Try sync first (fast for small solutions)
     deploy = await post("/deploy/solution", deployBody, sid, { timeoutMs: 120_000 });
-    phases.push({ phase: "deploy", status: deploy.ok ? "done" : "failed" });
+    phases.push({ phase: "deploy", status: deploy.ok ? "done" : deployRefusalOf(deploy) ? "refused" : "failed" });
   } catch (err) {
     // A VERDICT IS NOT A TIMEOUT. isTimeoutError counts every 502, so a 502
     // whose body named what failed was re-POSTed in async mode. Only a
     // failure with no verdict may move to the async door.
     if (!isTimeoutError(err) || jsonVerdictOf(err.body)) {
-      return { ok: false, phase: "deployment", phases, error: err.message, validation_warnings: validation.warnings || [] };
+      const refusal = deployRefusalOf(jsonBodyOf(err.body));
+      if (refusal) phases.push({ phase: "deploy", status: "refused" });
+      return { ok: false, phase: "deployment", phases, error: err.message, ...refusal, validation_warnings: validation.warnings || [] };
     }
 
     // Timeout → retry with async mode + polling
@@ -5735,7 +5785,7 @@ async function runBuildAndRun({ solution_id: solIdArg, solution: solutionArg, sk
             const job = await get(jobPath, sid);
             if (job.status === 'done' || job.status === 'failed') {
               deploy = job;
-              phases.push({ phase: "deploy", status: job.status });
+              phases.push({ phase: "deploy", status: deployRefusalOf(job) ? "refused" : job.status });
               break;
             }
           } catch (err) {
@@ -5758,13 +5808,17 @@ async function runBuildAndRun({ solution_id: solIdArg, solution: solutionArg, sk
   }
 
   if (!deploy.ok) {
+    const refusal = deployRefusalOf(deploy);
     return {
       ok: false,
       phase: "deployment",
       phases,
+      ...refusal,
       deploy,
       validation_warnings: validation.warnings || [],
-      message: "Deployment returned an error. See deploy details above.",
+      message: refusal
+        ? "Refused before anything changed: the test version cannot take a change right now (error says why). Deploy again later."
+        : "Deployment returned an error. See deploy details above.",
     };
   }
 
@@ -7979,6 +8033,22 @@ export const handlers = {
   ateam_go_back: async ({ release }, sid) => {
     if (!Number.isInteger(release) || release < 1) return { ok: false, code: "BAD_PARAMS", error: "release must be the release's number (seq in ateam_versions' history)" };
     return versionsCall(() => post("/deploy/versions/go-back", { release }, sid, { timeoutMs: VERSIONS_WAIT_MS, retries: 0 }));
+  },
+  // Starts the copy and answers at once; sent once (a refresh that timed out may have started: ateam_versions shows test_data.state).
+  ateam_refresh_test_data: async ({ confirm } = {}, sid) => {
+    // No tool can see the chat, so nothing here claims the person agreed: confirm:true is the agent's own statement (the
+    // description asks it to ask first), the tool is marked destructive for the client's own prompt, and nothing leaves without
+    // it. Core still refuses anyone but the owner or an admin signed in as themself (final review round 2).
+    if (confirm !== true) {
+      return {
+        ok: false,
+        code: "CONFIRM_REQUIRED",
+        error: "Nothing was sent. Refreshing replaces the test version's records (what earlier tries made goes; live is never touched). " +
+          "Ask the person; call again with confirm:true only after they said yes.",
+      };
+    }
+    return versionsCall(() => post("/deploy/versions/refresh-test-data", {}, sid, { timeoutMs: 30000, retries: 0 }),
+    "The copy may have started: call ateam_versions (test_data.state) before asking again.");
   },
 
   ateam_test_skill: async ({ solution_id, skill_id, message, wait, wait_for, chain_timeout_ms, actor_id, as_persona, as_me, attachments, on }, sid) => {
