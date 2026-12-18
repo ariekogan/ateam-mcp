@@ -33,6 +33,13 @@ test("Core's own session (the platform principal): the build goes to the Builder
   assert.equal(await sent("plat-1", { _adas_build: "build:a b" }), null);
 });
 
+test("Core's own session signed in with a master key: the build goes too", async () => {
+  bindSessionPlatform("plat-m");
+  setSessionCredentials("plat-m", { tenant: "acme", masterKey: "made-up-master" });
+  assert.equal(await sent("plat-m", { _adas_build: "build:job_m" }), "build:job_m");
+  assert.equal(await sent("plat-m", {}), null);
+});
+
 test("anyone else's session: a build it names is ignored", async () => {
   bindSessionBearer("user-1", "some-bearer");
   setSessionCredentials("user-1", { tenant: "acme", apiKey: KEY });

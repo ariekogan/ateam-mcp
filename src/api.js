@@ -1283,7 +1283,7 @@ function headers(sessionId) {
     h["x-adas-token"] = session.masterKey;
     h["X-ADAS-TENANT"] = session.tenant;
     if (session.context?.actorId) h["X-ADAS-ACTOR-ID"] = session.context.actorId;
-    return h;
+    return withBuild(h, sessionId);
   }
 
   // Normal mode: API key auth
@@ -1303,15 +1303,15 @@ function headers(sessionId) {
   // both. Adds no authority: Core resolves the actor INSIDE the authenticated
   // tenant and 401s if it is not there.
   if (session?.context?.actorId) h["X-ADAS-ACTOR-ID"] = session.context.actorId;
-  const build = buildOfCall(sessionId);
-  if (build) h["x-adas-build"] = build;
-  return h;
+  return withBuild(h, sessionId);
 }
 
-/** The build the current tool call of `sessionId` belongs to (callBuild), or null. */
-function buildOfCall(sessionId) {
+/** `h` with the build the current tool call of `sessionId` belongs to (callBuild), for both sign-in modes of headers(). */
+function withBuild(h, sessionId) {
   const call = toolCall.getStore();
-  return call && call.sessionId === sessionId ? call.build || null : null;
+  const build = call && call.sessionId === sessionId ? call.build || null : null;
+  if (build) h["x-adas-build"] = build;
+  return h;
 }
 
 // Core's own wording, and the only free-text form trusted: the actor's name in
