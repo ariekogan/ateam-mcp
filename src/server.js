@@ -11,7 +11,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { tools, listedTools, handleToolCall, MCP_VERSION, openingFor } from "./tools.js";
-import { runToolCall, watchWorkspace } from "./api.js";
+import { runToolCall, takeBuildArg, watchWorkspace } from "./api.js";
 
 /**
  * The MCP `instructions` for a session, built when its server is created: on
@@ -81,8 +81,9 @@ export function createServer(sessionId = "stdio", { transport = null } = {}) {
   // tenants) must not reach the requests this call has yet to make. See
   // runToolCall in api.js.
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const { name, arguments: args } = request.params;
-    return runToolCall(sessionId, () => handleToolCall(name, args, sessionId), { transport });
+    const { name } = request.params;
+    const { args, build } = takeBuildArg(request.params.arguments);
+    return runToolCall(sessionId, () => handleToolCall(name, args, sessionId), { transport, build });
   });
 
   return server;
