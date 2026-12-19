@@ -4197,6 +4197,16 @@ export const tools = [
             "test there with these roles ran as, so the screen shows what that test made ([] for a test that named no role). " +
             "Left out: the owner view (every role).",
         },
+        // The Builder's verify-surface checks a live workspace's screens in its test version unless told "live" (whereATestRuns),
+        // as ateam_conversation and ateam_test_skill do; its answers name this argument, so the tool must carry it.
+        on: {
+          type: "string",
+          enum: ["test_version", "live"],
+          description:
+            "Optional. Where the screen check runs once the workspace is live. Default: its TEST VERSION (the change being built, " +
+            "rendered as a test person; the reply says surface_of: \"test_version\"). \"live\": the screen users have now (actor_id " +
+            "applies there). Before the first release there is only one version and this changes nothing.",
+        },
       },
       required: ["solution_id", "plugin_id"],
     },
@@ -7973,13 +7983,14 @@ export const handlers = {
     );
   },
 
-  ateam_verify_surface: async ({ solution_id, plugin_id, expect, actor_id, roles }, sid) => {
+  ateam_verify_surface: async ({ solution_id, plugin_id, expect, actor_id, roles, on }, sid) => {
     if (!solution_id) return { ok: false, error: "solution_id required" };
     if (!plugin_id) return { ok: false, error: "plugin_id required" };
     const body = {};
     if (expect) body.expect = expect;
     if (actor_id) body.actor_id = actor_id;
     if (roles != null) body.roles = roles; // the Builder checks it, and uses it only in the test version
+    if (on === "live") body.on = "live"; // the default is the test version, as for ateam_conversation
     // Forwards to the skill-validator, which runs Core's ui.surfaceProbe via /mcp.
     // 60s: navigate + settle + warm-retry inside Core, plus the hop — ONE
     // attempt. The warm-retry already happens inside Core. request()'s default

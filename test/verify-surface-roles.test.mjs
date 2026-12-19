@@ -62,3 +62,20 @@ test("roles [] is sent as [] (a test that named no role); roles left out, none (
   const call = seen.find((c) => c.url.includes("/verify-surface"));
   assert.equal("roles" in (call?.body || {}), false);
 });
+
+// Land review, 19 Dec 2026: the Builder checks a live workspace's screens in its test version unless told "live", and its
+// answers say "ask again with on: \"live\"", so the tool must carry on, as ateam_conversation does.
+test("on: \"live\" reaches the Builder's verify-surface; the default (test version) sends nothing", async () => {
+  const props = tools.find((t) => t.name === "ateam_verify_surface")?.inputSchema?.properties || {};
+  assert.deepEqual(props.on?.enum, ["test_version", "live"]);
+
+  seen.length = 0;
+  await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", actor_id: "usr_1", on: "live" }, SID);
+  assert.equal(seen.find((c) => c.url.includes("/verify-surface"))?.body?.on, "live");
+
+  for (const on of ["test_version", undefined]) {
+    seen.length = 0;
+    await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", ...(on ? { on } : {}) }, SID);
+    assert.equal("on" in (seen.find((c) => c.url.includes("/verify-surface"))?.body || {}), false, String(on));
+  }
+});
