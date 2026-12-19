@@ -38,7 +38,7 @@ test("ateam_verify_surface declares roles: string[], a test version's role view"
   const props = tools.find((t) => t.name === "ateam_verify_surface")?.inputSchema?.properties || {};
   assert.equal(props.roles?.type, "array");
   assert.deepEqual(props.roles?.items, { type: "string" });
-  assert.match(props.roles?.description || "", /test version[\s\S]*roles of the test person to render as[\s\S]*None: the owner view/);
+  assert.match(props.roles?.description || "", /test version[\s\S]*roles of the test person to render as[\s\S]*\[\] for a test that named no role[\s\S]*Left out: the owner view/);
 });
 
 test("roles go to the Builder's verify-surface as they were named, and never become the session's actor", async () => {
@@ -52,7 +52,11 @@ test("roles go to the Builder's verify-surface as they were named, and never bec
   assert.equal(getSessionContext(SID)?.actorId ?? null, null, "roles became the session's actor");
 });
 
-test("no roles named: none sent (the Builder's owner view)", async () => {
+test("roles [] is sent as [] (a test that named no role); roles left out, none (the Builder's owner view)", async () => {
+  seen.length = 0;
+  await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", roles: [] }, SID);
+  assert.deepEqual(seen.find((c) => c.url.includes("/verify-surface"))?.body, { roles: [] });
+
   seen.length = 0;
   await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home" }, SID);
   const call = seen.find((c) => c.url.includes("/verify-surface"));

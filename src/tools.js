@@ -4194,7 +4194,8 @@ export const tools = [
           items: { type: "string" },
           description:
             "Only where the check runs in the workspace's test version: the roles of the test person to render as, the one a " +
-            "test there with these roles ran as, so the screen shows what that test made. None: the owner view (every role).",
+            "test there with these roles ran as, so the screen shows what that test made ([] for a test that named no role). " +
+            "Left out: the owner view (every role).",
         },
       },
       required: ["solution_id", "plugin_id"],
