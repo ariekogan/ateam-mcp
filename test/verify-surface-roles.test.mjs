@@ -1,0 +1,60 @@
+// A screen check in a workspace's test version renders as a test person (Core ui.surfaceProbe): the one of the roles named,
+// the person a test with those roles ran as, so the screen shows what that test made. Box speed1, 18 Dec 2026: a coach build's
+// try made a client as the test person of its roles; the check rendered as the owner view (another test person) and failed
+// every round. roles is a role view, never an actor: it does not become the session's actor (touchSession binds actor_id).
+//
+// Run: node --test test/verify-surface-roles.test.mjs
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { setSessionCredentials, getSessionContext } from "../src/api.js";
+import { tools, handleToolCall } from "../src/tools.js";
+
+const SID = "sess-verify-surface-roles";
+const seen = [];
+let server;
+
+before(async () => {
+  server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      seen.push({ url: req.url, body: raw ? JSON.parse(raw) : null, actor: req.headers["x-adas-actor-id"] || null });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, verdict: "surface_ok", visible_text: "Dana", calls: [], failures: [], ran_in: "test_version" }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  setSessionCredentials(SID, {
+    apiKey: "adas_tenanta_00000000000000000000000000000000",
+    apiUrl: `http://127.0.0.1:${server.address().port}`,
+    explicit: true,
+  });
+});
+after(() => server.close());
+
+test("ateam_verify_surface declares roles: string[], a test version's role view", () => {
+  const props = tools.find((t) => t.name === "ateam_verify_surface")?.inputSchema?.properties || {};
+  assert.equal(props.roles?.type, "array");
+  assert.deepEqual(props.roles?.items, { type: "string" });
+  assert.match(props.roles?.description || "", /test version[\s\S]*roles of the test person to render as[\s\S]*None: the owner view/);
+});
+
+test("roles go to the Builder's verify-surface as they were named, and never become the session's actor", async () => {
+  seen.length = 0;
+  const res = await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", roles: ["coach"], expect: { values: ["Dana"] } }, SID);
+  assert.notEqual(res.isError, true, res.content?.[0]?.text);
+  const call = seen.find((c) => c.url.includes("/verify-surface"));
+  assert.ok(call, "verify-surface was not called");
+  assert.deepEqual(call.body, { expect: { values: ["Dana"] }, roles: ["coach"] });
+  assert.equal(call.actor, null, "a role view was sent as an actor");
+  assert.equal(getSessionContext(SID)?.actorId ?? null, null, "roles became the session's actor");
+});
+
+test("no roles named: none sent (the Builder's owner view)", async () => {
+  seen.length = 0;
+  await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home" }, SID);
+  const call = seen.find((c) => c.url.includes("/verify-surface"));
+  assert.equal("roles" in (call?.body || {}), false);
+});
