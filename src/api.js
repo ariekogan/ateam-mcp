@@ -1265,7 +1265,9 @@ export function getSessionStats() {
   };
 }
 
-function headers(sessionId) {
+// withoutActor: a call that names no person on purpose (ateam_verify_surface with roles, a role view): the session's remembered
+// actor is left off, so a stale or unrelated actor never becomes who that call renders as.
+function headers(sessionId, { withoutActor = false } = {}) {
   const session = sessionRecord(sessionId);
 
   // Master mode: use shared secret auth (x-adas-token) instead of API key.
@@ -1282,7 +1284,7 @@ function headers(sessionId) {
     const h = { "Content-Type": "application/json" };
     h["x-adas-token"] = session.masterKey;
     h["X-ADAS-TENANT"] = session.tenant;
-    if (session.context?.actorId) h["X-ADAS-ACTOR-ID"] = session.context.actorId;
+    if (!withoutActor && session.context?.actorId) h["X-ADAS-ACTOR-ID"] = session.context.actorId;
     return withBuild(h, sessionId);
   }
 
@@ -1302,7 +1304,7 @@ function headers(sessionId) {
   // The tenant says WHICH account; the actor says WHO, and per-job reads need
   // both. Adds no authority: Core resolves the actor INSIDE the authenticated
   // tenant and 401s if it is not there.
-  if (session?.context?.actorId) h["X-ADAS-ACTOR-ID"] = session.context.actorId;
+  if (!withoutActor && session?.context?.actorId) h["X-ADAS-ACTOR-ID"] = session.context.actorId;
   return withBuild(h, sessionId);
 }
 
@@ -1828,7 +1830,7 @@ async function request(method, path, body, sessionId, opts = {}) {
     try {
       const fetchOpts = {
         method,
-        headers: headers(sessionId),
+        headers: headers(sessionId, { withoutActor: opts.withoutActor === true }),
         signal: controller.signal,
       };
       if (body !== undefined) {

@@ -79,3 +79,29 @@ test("on: \"live\" reaches the Builder's verify-surface; the default (test versi
     assert.equal("on" in (seen.find((c) => c.url.includes("/verify-surface"))?.body || {}), false, String(on));
   }
 });
+
+// Final review round 1, 19 Dec 2026: a role view must not carry the session's remembered actor. A call that only named an
+// actor (here one refused locally for a missing plugin_id) leaves it bound to the session, and every later call sent it as
+// X-ADAS-ACTOR-ID, so a roles call could still render as, or be refused for, that actor.
+test("a roles call never sends the session's remembered actor; a call without roles still does", async () => {
+  const bad = await handleToolCall("ateam_verify_surface", { solution_id: "sol", actor_id: "usr_stale" }, SID);
+  assert.match(JSON.stringify(bad), /plugin_id required/);
+  assert.equal(getSessionContext(SID)?.actorId, "usr_stale", "the scenario: the actor is remembered");
+
+  seen.length = 0;
+  await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", roles: ["coach"] }, SID);
+  const roleCall = seen.find((c) => c.url.includes("/verify-surface"));
+  assert.deepEqual(roleCall?.body, { roles: ["coach"] });
+  assert.equal(roleCall?.actor, null, "a role view sent the remembered actor");
+
+  seen.length = 0;
+  await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home" }, SID);
+  assert.equal(seen.find((c) => c.url.includes("/verify-surface"))?.actor, "usr_stale", "other calls keep the session's actor");
+});
+
+test("roles and actor_id together are refused before any call: one render identity", async () => {
+  seen.length = 0;
+  const r = await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", roles: ["coach"], actor_id: "usr_1" }, SID);
+  assert.match(JSON.stringify(r), /Name roles[\s\S]*or actor_id[\s\S]*not both/);
+  assert.equal(seen.filter((c) => c.url.includes("/verify-surface")).length, 0);
+});

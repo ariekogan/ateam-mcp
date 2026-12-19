@@ -7986,6 +7986,10 @@ export const handlers = {
   ateam_verify_surface: async ({ solution_id, plugin_id, expect, actor_id, roles, on }, sid) => {
     if (!solution_id) return { ok: false, error: "solution_id required" };
     if (!plugin_id) return { ok: false, error: "plugin_id required" };
+    // One render identity: roles is a role view (the test version's test person of those roles), actor_id a person (live).
+    if (roles != null && actor_id) {
+      return { ok: false, error: "Name roles (the screen of the test person a test with those roles ran as, in the test version) or actor_id (a person, with on: \"live\"), not both." };
+    }
     const body = {};
     if (expect) body.expect = expect;
     if (actor_id) body.actor_id = actor_id;
@@ -8000,7 +8004,8 @@ export const handlers = {
     try {
       return await post(
         apiPath`/deploy/solutions/${solution_id}/plugins/${plugin_id}/verify-surface`,
-        body, sid, { timeoutMs: 60000, retries: 0 }
+        // A role view names no person: the session's remembered actor is not sent with it (headers withoutActor).
+        body, sid, { timeoutMs: 60000, retries: 0, ...(roles != null ? { withoutActor: true } : {}) }
       );
     } catch (err) {
       // A FAILING surface is this tool's whole job, not a transport error. The
