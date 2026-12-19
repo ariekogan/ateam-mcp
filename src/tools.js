@@ -4186,6 +4186,27 @@ export const tools = [
           },
         },
         actor_id: { type: "string", description: "Optional actor to render as; defaults to the solution's context actor." },
+        // Box speed1, 18 Dec 2026 (Core ui.surfaceProbe, the Builder's verify-surface): a build's try made a record as the test
+        // person of its roles, and the check, rendering as the owner view (another test person), never saw it. A role view, not
+        // an actor_id: an actor_id becomes this session's actor (touchSession), and a test person is no actor of what is live.
+        roles: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Only where the check runs in the workspace's test version: the roles of the test person to render as, the one a " +
+            "test there with these roles ran as, so the screen shows what that test made ([] for a test that named no role). " +
+            "Left out: the owner view (every role).",
+        },
+        // The Builder's verify-surface checks a live workspace's screens in its test version unless told "live" (whereATestRuns),
+        // as ateam_conversation and ateam_test_skill do; its answers name this argument, so the tool must carry it.
+        on: {
+          type: "string",
+          enum: ["test_version", "live"],
+          description:
+            "Optional. Where the screen check runs once the workspace is live. Default: its TEST VERSION (the change being built, " +
+            "rendered as a test person; the reply says surface_of: \"test_version\"). \"live\": the screen users have now (actor_id " +
+            "applies there). Before the first release there is only one version and this changes nothing.",
+        },
       },
       required: ["solution_id", "plugin_id"],
     },
@@ -7962,12 +7983,21 @@ export const handlers = {
     );
   },
 
-  ateam_verify_surface: async ({ solution_id, plugin_id, expect, actor_id }, sid) => {
+  ateam_verify_surface: async ({ solution_id, plugin_id, expect, actor_id, roles, on }, sid) => {
     if (!solution_id) return { ok: false, error: "solution_id required" };
     if (!plugin_id) return { ok: false, error: "plugin_id required" };
+    // One render identity: roles is a role view (the test version's test person of those roles), actor_id a person (live).
+    if (roles != null && actor_id) {
+      return { ok: false, error: "Name roles (the screen of the test person a test with those roles ran as, in the test version) or actor_id (a person, with on: \"live\"), not both." };
+    }
+    if (roles != null && on === "live") {
+      return { ok: false, error: "roles choose a test person of the test version; a live check renders as a person. Leave roles out with on: \"live\" (and name actor_id for that person's view)." };
+    }
     const body = {};
     if (expect) body.expect = expect;
     if (actor_id) body.actor_id = actor_id;
+    if (roles != null) body.roles = roles; // the Builder checks it, and uses it only in the test version
+    if (on === "live") body.on = "live"; // the default is the test version, as for ateam_conversation
     // Forwards to the skill-validator, which runs Core's ui.surfaceProbe via /mcp.
     // 60s: navigate + settle + warm-retry inside Core, plus the hop — ONE
     // attempt. The warm-retry already happens inside Core. request()'s default
@@ -7977,7 +8007,8 @@ export const handlers = {
     try {
       return await post(
         apiPath`/deploy/solutions/${solution_id}/plugins/${plugin_id}/verify-surface`,
-        body, sid, { timeoutMs: 60000, retries: 0 }
+        // A role view names no person: the session's remembered actor is not sent with it (headers withoutActor).
+        body, sid, { timeoutMs: 60000, retries: 0, ...(roles != null ? { withoutActor: true } : {}) }
       );
     } catch (err) {
       // A FAILING surface is this tool's whole job, not a transport error. The
@@ -10316,8 +10347,9 @@ export async function handleToolCall(name, args, sessionId) {
     skillId: args?.skill_id,
     // Remember WHO is acting, so every later per-job read carries it. See the
     // long note in api.js touchSession: threading actor_id per tool left five of
-    // six job-facing tools unable to express it at all.
-    actorId: args?.actor_id,
+    // six job-facing tools unable to express it at all. Not from a screen check that names roles: a role view names no
+    // person, and roles with actor_id is refused there, which must not leave the session acting as that actor_id.
+    actorId: name === "ateam_verify_surface" && args?.roles != null ? undefined : args?.actor_id,
   });
 
   // THE AUTH GATE — DENY BY DEFAULT. Every tool needs an EXPLICIT sign-in
