@@ -105,3 +105,18 @@ test("roles and actor_id together are refused before any call: one render identi
   assert.match(JSON.stringify(r), /Name roles[\s\S]*or actor_id[\s\S]*not both/);
   assert.equal(seen.filter((c) => c.url.includes("/verify-surface")).length, 0);
 });
+
+// Final review round 2, 19 Dec 2026: the refused roles + actor_id call still bound actor_id to the session first (handleToolCall
+// binds every args.actor_id), and roles with on: "live" went out with no person at all.
+test("a roles call never binds its actor_id to the session, and roles with on: \"live\" is refused before any call", async () => {
+  const SID2 = "sess-verify-surface-roles-2";
+  setSessionCredentials(SID2, { apiKey: "adas_tenanta_00000000000000000000000000000000", apiUrl: `http://127.0.0.1:${server.address().port}`, explicit: true });
+  const refused = await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", roles: ["coach"], actor_id: "coach" }, SID2);
+  assert.match(JSON.stringify(refused), /not both/);
+  assert.equal(getSessionContext(SID2)?.actorId ?? null, null, "the refused call left the session acting as its actor_id");
+
+  seen.length = 0;
+  const live = await handleToolCall("ateam_verify_surface", { solution_id: "sol", plugin_id: "mcp:coach-mcp:home", roles: ["coach"], on: "live" }, SID2);
+  assert.match(JSON.stringify(live), /roles choose a test person of the test version[\s\S]*Leave roles out with on:/);
+  assert.equal(seen.filter((c) => c.url.includes("/verify-surface")).length, 0);
+});

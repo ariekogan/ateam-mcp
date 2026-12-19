@@ -7990,6 +7990,9 @@ export const handlers = {
     if (roles != null && actor_id) {
       return { ok: false, error: "Name roles (the screen of the test person a test with those roles ran as, in the test version) or actor_id (a person, with on: \"live\"), not both." };
     }
+    if (roles != null && on === "live") {
+      return { ok: false, error: "roles choose a test person of the test version; a live check renders as a person. Leave roles out with on: \"live\" (and name actor_id for that person's view)." };
+    }
     const body = {};
     if (expect) body.expect = expect;
     if (actor_id) body.actor_id = actor_id;
@@ -10344,8 +10347,9 @@ export async function handleToolCall(name, args, sessionId) {
     skillId: args?.skill_id,
     // Remember WHO is acting, so every later per-job read carries it. See the
     // long note in api.js touchSession: threading actor_id per tool left five of
-    // six job-facing tools unable to express it at all.
-    actorId: args?.actor_id,
+    // six job-facing tools unable to express it at all. Not from a screen check that names roles: a role view names no
+    // person, and roles with actor_id is refused there, which must not leave the session acting as that actor_id.
+    actorId: name === "ateam_verify_surface" && args?.roles != null ? undefined : args?.actor_id,
   });
 
   // THE AUTH GATE — DENY BY DEFAULT. Every tool needs an EXPLICIT sign-in
