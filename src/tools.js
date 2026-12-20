@@ -162,7 +162,7 @@ import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, 
 import { listGrantWorkspaces, chooseWorkspace, peekGrantWorkspace, actsAs, refusalText, refusalCode, forgetResolve } from "./grantAuth.js";
 import { workspaceLine, PROD_SWITCH_CONFIRM } from "./signInSteps.js";
 // The cluster a workspace is in, as a builder is told it: ONE composer for both sign-ins (clusterPicture.js).
-import { fromList, clusterBlock, clusterUnknown, listPicture, LIST_CLUSTERS_NOTE, LIST_CLUSTERS_UNKNOWN } from "./clusterPicture.js";
+import { fromList, clusterBlock, clusterUnknown, listPicture, listNotDrawn, LIST_CLUSTERS_NOTE, LIST_CLUSTERS_UNKNOWN } from "./clusterPicture.js";
 import {
   LOCAL_WHILE_REMOTE, remoteOf, offerOf, setRemote, leftRemote, ensureLink, approveDevResult, forwardToolCall, peerJson,
   personOf, refuseOtherPerson,
@@ -6295,6 +6295,7 @@ function listWithClusters(rows, { environment = null, read } = {}) {
         clusters: picture.clusters.map((c) => ({ ...c, ...(environment && { environment }) })),
         clusters_note: LIST_CLUSTERS_NOTE,
       }),
+      ...(picture.not_drawn > 0 && { clusters_not_drawn: listNotDrawn(picture.not_drawn) }),
       ...(read !== true && { clusters_unknown: LIST_CLUSTERS_UNKNOWN }),
     },
   };
@@ -9919,12 +9920,20 @@ function formatResult(result, toolName) {
   // stapled to the end of it. That sentence is what made the output
   // unparseable, and it says "truncated" about a document that already
   // explains its own omissions in a field.
-  if (summary.startsWith("{") && summary.includes('"_truncation"')) return summary;
-  return summary + `\n\n(Response truncated from ${json.length.toLocaleString()} chars. Use more specific queries to get smaller results.)`;
+  if (summary?.startsWith("{") && summary.includes('"_truncation"')) return summary;
+  if (summary === null) {
+    // No summary of its own. INDENTATION GOES FIRST: the whole answer without it, when that fits. Nothing is left out, so
+    // nothing says "truncated". (The first briefing is about 46,000 characters with its indentation and 42,000 without;
+    // with a cluster block on it, it used to be cut in the middle of a word and was no JSON any more.)
+    const whole = JSON.stringify(result);
+    if (whole.length <= MAX_RESPONSE_CHARS) return whole;
+  }
+  return (summary ?? json.slice(0, MAX_RESPONSE_CHARS)) + `\n\n(Response truncated from ${json.length.toLocaleString()} chars. Use more specific queries to get smaller results.)`;
 }
 
 /**
- * Create a useful summary for large results.
+ * A summary of its own for a large result of a tool that has one; null for every other tool (formatResult then sends the
+ * answer whole without its indentation when that fits, and only cuts when it does not).
  */
 function summarizeLargeResult(result, toolName) {
   // Spec responses — drop the BIGGEST section, keep every other one WHOLE.
@@ -9964,8 +9973,7 @@ function summarizeLargeResult(result, toolName) {
     }, null, 2).slice(0, MAX_RESPONSE_CHARS);
   }
 
-  // Generic fallback — truncate
-  return JSON.stringify(result, null, 2).slice(0, MAX_RESPONSE_CHARS);
+  return null;
 }
 
 // How many names (omitted-entry ids, stubbed-object keys, section names) an
@@ -10281,6 +10289,7 @@ function addDevPicture(out, json) {
     out.clusters_note = LIST_CLUSTERS_NOTE;
   }
   if (typeof json?.clusters_unknown === "string" && !out.clusters_unknown) out.clusters_unknown = json.clusters_unknown;
+  if (typeof json?.clusters_not_drawn === "string" && !out.clusters_not_drawn) out.clusters_not_drawn = json.clusters_not_drawn;
   return out;
 }
 

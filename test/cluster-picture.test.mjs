@@ -18,11 +18,11 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
-import { fromList, clusterBlock, listPicture, clusterUnknown, KIND_TEXT, CODE_MEANS, CLUSTER_READ_FIRST } from "../src/clusterPicture.js";
+import { fromList, clusterBlock, listPicture, clusterUnknown, KIND_TEXT, CODE_MEANS, CLUSTER_READ_FIRST, BLOCK_MAX_CHARS, LIST_CLUSTERS_MAX_CHARS } from "../src/clusterPicture.js";
 import { _setCoreFetch, deriveServiceSecret } from "../src/grantAuth.js";
 import { seedGrantSession } from "../src/grantSession.js";
 import { setSessionCredentials, clearSession, getCredentials, bindSessionPlatform } from "../src/api.js";
-import { handleToolCall, tools } from "../src/tools.js";
+import { handleToolCall, tools, formatResultForTest } from "../src/tools.js";
 
 process.env.CORE_MCP_SECRET = "test-master";
 process.env.ADAS_CORE_URL = "http://core.test:4000";
@@ -189,7 +189,134 @@ test("the list drawn as a hierarchy: a line on each of the person's workspaces, 
     ["ti-hq", "master", undefined], ["ti-desk", "member", "its own code"], ["ti-branch", "member", "a copy of the master's code"],
   ]);
   assert.doesNotMatch(JSON.stringify(clusters), /Desk trader/, "the list is the hierarchy; the teams come with the block");
-  assert.deepEqual(listPicture([{ tenant: "solo", name: "Solo", role: "owner" }]), { lines: new Map(), clusters: [] });
+  assert.deepEqual(listPicture([{ tenant: "solo", name: "Solo", role: "owner" }]), { lines: new Map(), clusters: [], not_drawn: 0 });
+});
+
+// ── Size: the picture rides on other answers, and the first briefing is close to an answer's cap on its own ─────────
+
+const CAP = 50_000; // tools.js MAX_RESPONSE_CHARS
+const flat = (v) => JSON.stringify(v).length;
+const pad = (text, n) => text.padEnd(n, "x");
+/** A team line as large as Core sends one (utils/workspaceTeam.js: 80 + 300 characters and 20 agents of 80). */
+const fullTeam = (i) => ({ solution: pad(`Solution ${i} `, 80), about: pad(`About ${i} `, 300), agents: Array.from({ length: 20 }, (_, a) => pad(`Agent ${i}.${a} `, 80)) });
+const id2 = (i) => String(i).padStart(2, "0");
+/**
+ * The most Core sends for one cluster (utils/personWorkspaces.js: LISTED_MEMBERS_MAX 50 members named, TEAM_LINES_MAX 40
+ * team lines read): a master and 50 members. The person owns the master and 44 members: 39 with a full team line, 5 Core
+ * did not read for the list's length; 6 members are someone else's. Every third member is a copy.
+ * `name`: a workspace's name (Core does not bound it). `tenant`: a member's id (Core's are 30 characters at most).
+ */
+function bigList({ name = (i) => `Branch ${i}`, tenant = (i) => `big-m${id2(i)}` } = {}) {
+  const members = Array.from({ length: 50 }, (_, k) => ({ tenant: tenant(k + 1), name: name(k + 1), copy: k % 3 === 0, yours: k < 44 }));
+  const master = { tenant: "big-hq", name: name(0), yours: true };
+  return [
+    { tenant: "big-hq", name: master.name, role: "owner", team: fullTeam(0), clusters: [{ id: "cl_big", name: "Big", role: "master", members }] },
+    ...members.filter((m) => m.yours).map((m, k) => ({
+      tenant: m.tenant, name: m.name, role: "admin", ...(k < 39 ? { team: fullTeam(k + 1) } : { team_skipped: true }),
+      clusters: [{ id: "cl_big", name: "Big", role: "member", copy: m.copy, master }],
+    })),
+  ];
+}
+/** Every member of a block's cluster, however it is said: an object, a few words, or counted. */
+function membersSaid(c) {
+  const short = Object.values(c.members_in_short || {}).flat();
+  const counted = c.not_named ? Number(c.not_named.match(/^(\d+) more member/)[1]) : 0;
+  return { objects: c.workspaces.filter((w) => w.part === "member"), short, counted };
+}
+
+test("size: the most Core can send is one block under its size, and what is left out is said, never dropped", () => {
+  const views = fromList(bigList());
+  assert.ok(flat(clusterBlock(views, "big-hq", { maxChars: Infinity })) > CAP, "with no size of its own, this block alone is more than a whole answer may be");
+  const block = clusterBlock(views, "big-hq");
+  assert.ok(flat(block) <= BLOCK_MAX_CHARS, `${flat(block)} characters`);
+  const c = block.clusters[0];
+  assert.deepEqual([c.workspaces[0].tenant, c.workspaces[0].part, c.workspaces[0].here], ["big-hq", "master", true], "the master is always named, first");
+  assert.equal(c.this_workspace, "the master");
+  const said = membersSaid(c);
+  assert.equal(said.objects.length + said.short.length + said.counted, 50, "every member is an object, a few words, or counted");
+  assert.equal(said.counted, 0, "with names of an ordinary length, all 50 members are named");
+  // The kind of each member survives the short form: it is the key the member stands under.
+  assert.equal((c.members_in_short["a copy of the master's code"] || []).length + said.objects.filter((w) => w.code === "a copy of the master's code").length, 17);
+  assert.match(c.members_in_short["its own code"].join(" | "), /Branch 2 \(big-m02\), yours/);
+  assert.match(c.members_in_short["its own code"].join(" | "), /Branch 50 \(big-m50\)(?!, yours)/);
+  // 45 workspaces carry a word on their team (40 lines and 5 "not read"); the ones with no room are counted, in words.
+  const shown = c.workspaces.filter((w) => "team" in w).length;
+  assert.equal(shown, 1, "a full-size team line is 2,300 characters: there is room for the master's");
+  assert.equal(c.workspaces[0].team.agents.length, 20, "a team line that is shown is shown whole");
+  assert.match(block.teams_left_out, new RegExp(`^For size, ${45 - shown} team lines are not shown here \\(not the same as no team\\)`));
+  assert.equal(block.read_first, CLUSTER_READ_FIRST);
+  assert.equal(c.kind, KIND_TEXT.mixed, "the cluster's kind is judged from every member, named or not");
+  assert.deepEqual(Object.keys(block.code_means), ["a copy of the master's code", "its own code"]);
+});
+
+test("size: from a member, its master and itself are objects whatever else has to go", () => {
+  const block = clusterBlock(fromList(bigList()), "big-m31");
+  assert.ok(flat(block) <= BLOCK_MAX_CHARS);
+  const c = block.clusters[0];
+  assert.deepEqual(c.workspaces.slice(0, 2).map((w) => [w.tenant, w.part, !!w.here]), [["big-hq", "master", false], ["big-m31", "member", true]]);
+  assert.equal(c.this_workspace, "a member (a copy of the master's code)");
+  assert.ok("team" in c.workspaces[0], "the master's team goes last: a member needs it most");
+});
+
+test("size: names of any length cannot push the block over; members that do not fit by name are counted by kind", () => {
+  // The longest a member can be: a name of any length, and an id of Core's 30 characters.
+  const block = clusterBlock(fromList(bigList({ name: (i) => pad(`Workspace ${i} `, 400), tenant: (i) => pad(`big-member-${id2(i)}-`, 30) })), "big-hq");
+  assert.ok(flat(block) <= BLOCK_MAX_CHARS, `${flat(block)} characters`);
+  const c = block.clusters[0];
+  assert.ok(c.workspaces[0].name.length <= 60 && c.workspaces[0].name.endsWith("…"), "a long name is cut, and shows it");
+  const said = membersSaid(c);
+  assert.ok(said.counted > 0 && said.objects.length + said.short.length + said.counted === 50);
+  const [, copies, own] = c.not_named.match(/not named here, for size: (\d+) cop(?:y|ies) of the master's code, (\d+) with (?:its|their) own code\.$/);
+  assert.equal(Number(copies) + Number(own), said.counted);
+  assert.equal("team" in c.workspaces[0], false);
+  assert.match(block.teams_left_out, /^For size, 45 team lines are not shown here/);
+});
+
+test("size: a small cluster is written as before, every workspace an object with its team", () => {
+  const block = clusterBlock(fromList(OWNER_LIST), "ti-hq");
+  const c = block.clusters[0];
+  assert.deepEqual(c.workspaces.map((w) => w.tenant), ["ti-hq", "ti-desk", "ti-branch"]);
+  for (const k of ["members_in_short", "not_named"]) assert.equal(k in c, false, k);
+  for (const k of ["teams_left_out", "more_clusters"]) assert.equal(k in block, false, k);
+});
+
+test("size: a workspace in many clusters gets the ones that fit, and the rest counted", () => {
+  const list = [{
+    tenant: "hub", name: "Hub", role: "owner", team: fullTeam(0),
+    clusters: Array.from({ length: 40 }, (_, k) => ({ id: `cl_${id2(k)}`, name: `Cluster ${k}`, role: "master", members: [{ tenant: `m-${id2(k)}`, name: `Member ${k}`, copy: false, yours: false }] })),
+  }];
+  const block = clusterBlock(fromList(list), "hub");
+  assert.ok(flat(block) <= BLOCK_MAX_CHARS, `${flat(block)} characters`);
+  assert.ok(block.clusters.length >= 1 && block.clusters.length < 40);
+  assert.equal(block.more_clusters, `This workspace is in ${40 - block.clusters.length} more clusters that are not shown here, for size.`);
+});
+
+test("size: the list's drawing has a size too; clusters that do not fit are counted, and every line still says its cluster", () => {
+  // The person owns the masters of 12 clusters of 50 members each (none of the members theirs).
+  const list = Array.from({ length: 12 }, (_, c) => ({
+    tenant: `hq-${id2(c)}`, name: `HQ ${c}`, role: "owner",
+    clusters: [{ id: `cl_${id2(c)}`, name: `Cluster ${c}`, role: "master", members: Array.from({ length: 50 }, (_, k) => ({ tenant: `c${id2(c)}-m${id2(k)}`, name: pad(`Member ${k} `, 40), copy: k % 2 === 0, yours: false })) }],
+  }));
+  const picture = listPicture(list);
+  assert.ok(flat(picture.clusters) <= LIST_CLUSTERS_MAX_CHARS, `${flat(picture.clusters)} characters`);
+  assert.ok(picture.not_drawn > 0 && picture.clusters.length + picture.not_drawn === 12);
+  assert.equal(picture.lines.size, 12, "each of the person's workspaces still says its cluster on its own line");
+  const first = picture.clusters[0];
+  assert.deepEqual(first.workspaces.map((w) => w.part), ["master"]);
+  assert.equal(Object.values(first.members_in_short).flat().length, 50);
+  assert.equal(listPicture(OWNER_LIST).not_drawn, 0);
+});
+
+test("size: an answer too long with its indentation is sent whole without it, and only an answer too long either way is cut", () => {
+  const rows = Array.from({ length: 800 }, (_, i) => ({ id: i, name: `row ${i}`, ok: true }));
+  const answer = { ok: true, rows };
+  assert.ok(JSON.stringify(answer, null, 2).length > CAP && JSON.stringify(answer).length <= CAP, "the case: over with indentation, under without");
+  const out = formatResultForTest(answer, "ateam_bootstrap");
+  assert.equal(out, JSON.stringify(answer), "whole, and nothing says truncated");
+  assert.deepEqual(JSON.parse(out), answer);
+  const huge = formatResultForTest({ ok: true, rows: [...rows, ...rows, ...rows] }, "ateam_bootstrap");
+  assert.match(huge, /\(Response truncated from [\d,]+ chars\./, "over the cap either way: cut, and said, as before");
+  assert.equal(formatResultForTest({ ok: true }, "ateam_bootstrap"), JSON.stringify({ ok: true }, null, 2), "an answer that fits keeps its indentation");
 });
 
 test("unknown is a statement, not a silence", () => {
@@ -517,6 +644,88 @@ test("no workspace, no question; a master key is told the cluster is unknown, an
   assert.match(master.cluster.unknown, /could NOT be read \(a master key is no person's sign-in/);
   assert.equal(clusterReads().length, 0);
   clearSession("cl-master");
+});
+
+// ── Size, on the real answers. THE REGRESSION: the first briefing is about 46,000 of an answer's 50,000 characters, so a
+//    cluster of a dozen members pushed it over, and it was cut in the middle of a word: no JSON, its last sections gone. ──
+
+const raw = async (name, args, s) => (await handleToolCall(name, args, s)).content[0].text;
+/** An answer as the chat gets it: whole JSON under the cap, with nothing cut. */
+function whole(text, what) {
+  assert.ok(text.length <= CAP, `${what}: ${text.length} characters`);
+  assert.doesNotMatch(text, /Response truncated/, what);
+  return JSON.parse(text);
+}
+const saidOf = (answer) => membersSaid(answer.cluster.clusters[0]);
+const count = (said) => said.objects.length + said.short.length + said.counted;
+
+test("size: with the most Core can send, the briefing, the list and the switch answers arrive whole (personal sign-in)", async () => {
+  const plain = await grantSession({ list: [{ tenant: "solo", name: "Solo", role: "owner" }], lastTenant: "solo" });
+  const sections = Object.keys(whole(await raw("ateam_bootstrap", {}, plain.s), "a briefing with no cluster"));
+  clearSession(plain.s);
+
+  const { s } = await grantSession({ list: bigList(), lastTenant: "big-hq" });
+  const text = await raw("ateam_bootstrap", {}, s);
+  const boot = whole(text, "the first briefing");
+  assert.deepEqual(Object.keys(boot).filter((k) => k !== "cluster"), sections, "every section of the briefing is there, to the last one");
+  assert.ok(text.length <= CAP - 1_000, `the briefing keeps room for a longer session line (${text.length} characters)`);
+  assert.equal(boot.cluster.clusters[0].workspaces[0].tenant, "big-hq");
+  assert.equal(count(saidOf(boot)), 50, "the whole cluster is in the briefing");
+  assert.equal(saidOf(boot).counted, 0);
+
+  // (The solution list is read from the workspace's API, which a signed-in test session has none of: the key test has it.)
+  const list = whole(await raw("ateam_switch_workspace", {}, s), "the list of workspaces");
+  assert.equal(list.workspaces.length, 45);
+  assert.ok(list.workspaces.every((w) => typeof w.cluster === "string"), "each row says its cluster");
+  assert.equal(list.clusters.length, 1);
+  assert.equal("clusters_not_drawn" in list, false);
+
+  const into = whole(await raw("ateam_switch_workspace", { tenant: "big-m02" }, s), "the switch into a member");
+  assert.equal(into.cluster.clusters[0].this_workspace, "a member (its own code)");
+  assert.deepEqual(into.cluster.clusters[0].workspaces.slice(0, 2).map((w) => [w.tenant, !!w.here]), [["big-hq", false], ["big-m02", true]]);
+  assert.equal(count(saidOf(into)), 50);
+  const again = whole(await raw("ateam_switch_workspace", { tenant: "big-m02" }, s), "already on it");
+  assert.equal(count(saidOf(again)), 50);
+  clearSession(s);
+});
+
+test("size: the same on a workspace key, with the longest names and ids a cluster can have", async () => {
+  clusterAnswer = NO_CLUSTER;
+  keySession("cl-size-0");
+  const sections = Object.keys(whole(await raw("ateam_bootstrap", {}, "cl-size-0"), "a briefing with no cluster"));
+  assert.equal(sections.at(-1), "tenant_onboarding");
+  clearSession("cl-size-0");
+
+  clusterAnswer = {
+    ok: true, workspace: "ti-hq", workspace_name: pad("Token Israel HQ ", 400),
+    clusters: [{
+      id: "cl_ti", name: pad("Token Israel ", 60), role: "master",
+      members: Array.from({ length: 50 }, (_, k) => ({ tenant: pad(`ti-member-${id2(k)}-`, 30), name: pad(`Branch ${k} `, 400), copy: k % 2 === 0 })),
+    }],
+  };
+  keySession("cl-size-1");
+  const text = await raw("ateam_bootstrap", {}, "cl-size-1");
+  const boot = whole(text, "the first briefing");
+  assert.deepEqual(Object.keys(boot).filter((k) => k !== "cluster"), sections);
+  assert.ok(boot.tenant_onboarding, "the briefing's last section, the first to go when it was cut");
+  assert.ok(text.length <= CAP - 1_000, `the briefing keeps room for a longer session line (${text.length} characters)`);
+  assert.equal(count(saidOf(boot)), 50);
+  assert.ok(saidOf(boot).counted > 0, "names this long do not all fit: the rest are counted by kind");
+  assert.equal(count(saidOf(whole(await raw("ateam_list_solutions", {}, "cl-size-1"), "the solution list"))), 50);
+  clearSession("cl-size-1");
+});
+
+test("size: a list with more clusters than its drawing holds says how many are not drawn", async () => {
+  const masters = Array.from({ length: 12 }, (_, c) => ({
+    tenant: `hq-${id2(c)}`, name: `HQ ${c}`, role: "owner",
+    clusters: [{ id: `cl_${id2(c)}`, name: `Cluster ${c}`, role: "master", members: Array.from({ length: 50 }, (_, k) => ({ tenant: `c${id2(c)}-m${id2(k)}`, name: pad(`Member ${k} `, 40), copy: k % 2 === 0, yours: false })) }],
+  }));
+  const { s } = await grantSession({ list: masters, lastTenant: "hq-00" });
+  const list = whole(await raw("ateam_switch_workspace", {}, s), "the list of workspaces");
+  assert.ok(list.clusters.length < 12);
+  assert.match(list.clusters_not_drawn, new RegExp(`^${12 - list.clusters.length} more clusters are not drawn here, for size\\.`));
+  assert.ok(list.workspaces.every((w) => /^Cluster \d+: master$/.test(w.cluster)));
+  clearSession(s);
 });
 
 test("the tools say it: the list shows clusters, and the solution list points at the block", () => {

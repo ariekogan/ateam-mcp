@@ -23,8 +23,25 @@
  * THE WALL STAYS WHERE CORE PUT IT. A member's view names its master and never the other members; a workspace the person does
  * not own or administer comes by name and kind only. Nothing here asks for more.
  *
+ * SIZE. The picture rides on other answers, and the first briefing alone is about 46,000 of the 50,000 characters an answer
+ * may have (tools.js MAX_RESPONSE_CHARS; over it an answer used to be cut in the middle of a word, and was no JSON any more).
+ * So the picture has a size of its own (BLOCK_MAX_CHARS, LIST_CLUSTERS_MAX_CHARS), counted as JSON without indentation,
+ * which is how an answer that does not fit with its indentation is sent (tools.js formatResult). What does not fit goes in
+ * a fixed order (plans): a member with no team to show becomes a few words, then team lines go, the least important
+ * first, then members are counted instead of named. The master and the workspace the session is in are always named, and
+ * whatever was left out is said in words, never dropped. test/cluster-picture.test.mjs holds the most Core can send
+ * against the real briefing.
+ *
  * Pure: no call, no state. tools.js fetches and attaches.
  */
+
+/** The most the `cluster` block takes of an answer, and the list's `clusters` drawing (characters of JSON, no indentation). */
+export const BLOCK_MAX_CHARS = 6_000;
+export const LIST_CLUSTERS_MAX_CHARS = 12_000;
+// A workspace's or a cluster's name as the picture writes it. Core bounds ids (30 characters) and a cluster's name, but
+// not a workspace's name, and the smallest block must fit whatever the names are.
+const NAME_MAX = 60;
+const size = (v) => JSON.stringify(v).length;
 
 /** The advisor's capability that says how a cluster works and what a solution can do across one. */
 export const CLUSTER_CAPABILITY = "workspace_clusters";
@@ -69,6 +86,7 @@ const MEMBER_SEES =
   "A member sees its master and itself. The cluster's other members, if any, are not shown to a member: do not assume there are none.";
 
 const str = (v) => (typeof v === "string" && v ? v : null);
+const clip = (v) => { const t = str(v); return t && t.length > NAME_MAX ? `${t.slice(0, NAME_MAX - 1)}…` : t; };
 
 /**
  * The clusters of a person's list, merged per cluster (pure). Each workspace of the list brings its own view; a cluster the
@@ -82,7 +100,7 @@ export function fromList(workspaces) {
   const person = (tenant, name) => {
     const w = mine.get(tenant);
     return {
-      tenant, name: str(w?.name) || str(name) || tenant, yours: !!w,
+      tenant, name: clip(w?.name) || clip(name) || tenant, yours: !!w,
       ...(w && "team" in w ? { team: w.team ?? null } : {}),
       ...(w?.team_unreadable ? { team_unreadable: true } : {}),
       ...(w?.team_skipped ? { team_skipped: true } : {}),
@@ -90,7 +108,7 @@ export function fromList(workspaces) {
   };
   const byId = new Map();
   const slot = (c) => {
-    if (!byId.has(c.id)) byId.set(c.id, { id: c.id, name: str(c.name) || c.id, master: null, members: new Map(), complete: false });
+    if (!byId.has(c.id)) byId.set(c.id, { id: c.id, name: clip(c.name) || c.id, master: null, members: new Map(), complete: false });
     return byId.get(c.id);
   };
   for (const w of list) {
@@ -121,39 +139,77 @@ function kindOf(members) {
 }
 
 // `team` is what is LIVE in that workspace (Core reads its live solution): a build still waiting to go live is not in it.
-const personFields = (p) => ({
-  ...(p.yours ? { yours: true } : {}),
-  ...("team" in p ? { team: p.team || NO_LIVE_TEAM } : {}),
-  ...(p.team_unreadable ? { team: "could not be read just now (not the same as no team)" } : {}),
-  ...(p.team_skipped ? { team: "not read for this list, which is long (not the same as no team): open that workspace to see it" } : {}),
-});
 const NO_LIVE_TEAM = "no live solution in this workspace yet (a build that waits to go live is not shown here)";
+const TEAM_UNREADABLE = "could not be read just now (not the same as no team)";
+const TEAM_SKIPPED = "not read for this list, which is long (not the same as no team): open that workspace to see it";
+/** Core said something about this workspace's team: its line, or that it has none live, or that it did not read it. */
+const saysTeam = (w) => "team" in w || !!w.team_unreadable || !!w.team_skipped;
+const teamOf = (w) => (w.team_skipped ? TEAM_SKIPPED : w.team_unreadable ? TEAM_UNREADABLE : w.team || NO_LIVE_TEAM);
+
+/** A cluster's workspaces as the picture writes them, master first: who each is, its part and, for a member, its kind. */
+function workspacesOf(view, here) {
+  const master = view.master || { tenant: null, name: "unknown" };
+  return [
+    { ...master, part: "master", here: master.tenant === here },
+    ...view.members.map((m) => ({ ...m, part: "member", here: m.tenant === here, code: m.copy ? CODE_COPY : CODE_OWN })),
+  ];
+}
+
+const written = (w, team) => ({
+  tenant: w.tenant, name: w.name, part: w.part,
+  ...(w.here ? { here: true } : {}),
+  ...(w.gone ? { gone: "this workspace no longer exists; the cluster has no master now" } : {}),
+  ...(w.code ? { code: w.code } : {}),
+  ...(w.yours ? { yours: true } : {}),
+  ...(team ? { team: teamOf(w) } : {}),
+});
+/** Members in short, by kind: all an object would say of each when there is no team line to show. */
+const inShort = (members) => Object.fromEntries(
+  [CODE_COPY, CODE_OWN].filter((k) => members.some((w) => w.code === k))
+    .map((k) => [k, members.filter((w) => w.code === k).map((w) => `${w.name} (${w.tenant})${w.yours ? ", yours" : ""}`)]),
+);
+
+function notNamed(rest) {
+  const copies = rest.filter((w) => w.code === CODE_COPY).length;
+  const own = rest.length - copies;
+  const kinds = [
+    copies ? `${copies} ${copies === 1 ? "copy" : "copies"} of the master's code` : null,
+    own ? `${own} with ${own === 1 ? "its" : "their"} own code` : null,
+  ].filter(Boolean).join(", ");
+  return `${rest.length} more ${rest.length === 1 ? "member is" : "members are"} not named here, for size: ${kinds}.`;
+}
 
 /**
- * One cluster as the block and the list show it: its workspaces, master first, each with its part and kind.
- * `brief` (the list): the hierarchy only, in a few words a line; the block says what each kind means and each team.
+ * One cluster as the block and the list draw it, under a plan (what there is room for):
+ *   plan.fold    a member with no team line to show is a few words (`members_in_short`, by kind), not an object;
+ *   plan.named   how many members are named; the rest are counted by kind (`not_named`);
+ *   room.teams   how many team lines may still be shown (one count for the whole block; the list shows none).
+ * The master and the workspace the session is in are always named, as objects. Room goes to them first, then to the
+ * person's own workspaces, then to the others, each in Core's order.
  */
-function describe(view, here, { brief = false } = {}) {
-  const fields = brief ? (p) => (p.yours ? { yours: true } : {}) : personFields;
-  const master = view.master || { tenant: null, name: "unknown" };
-  const workspaces = [
-    {
-      tenant: master.tenant, name: master.name, part: "master",
-      ...(master.tenant === here ? { here: true } : {}),
-      ...(master.gone ? { gone: "this workspace no longer exists; the cluster has no master now" } : {}),
-      ...fields(master),
-    },
-    ...view.members.map((m) => ({
-      tenant: m.tenant, name: m.name, part: "member",
-      ...(m.tenant === here ? { here: true } : {}),
-      code: m.copy ? CODE_COPY : CODE_OWN,
-      ...fields(m),
-    })),
+function draw(view, here, plan, room) {
+  const all = workspacesOf(view, here);
+  const fixed = (w) => w.part === "master" || w.here;
+  const members = all.filter((w) => !fixed(w));
+  const order = [
+    ...all.filter((w) => w.part === "master"), ...all.filter((w) => w.part !== "master" && w.here),
+    ...members.filter((w) => w.yours), ...members.filter((w) => !w.yours),
   ];
+  const named = new Set([...order.filter(fixed), ...order.filter((w) => !fixed(w)).slice(0, plan.named)]);
+  const team = new Set();
+  for (const w of order) {
+    if (!saysTeam(w)) continue;
+    if (named.has(w) && room.teams > 0) { room.teams -= 1; room.shown += 1; team.add(w); } else room.left += 1;
+  }
+  const short = (w) => plan.fold && !fixed(w) && !team.has(w);
+  const lines = all.filter((w) => named.has(w) && short(w));
+  const rest = all.filter((w) => !named.has(w));
   const kind = kindOf(view.members);
   return {
     cluster: view.name, id: view.id,
-    workspaces,
+    workspaces: all.filter((w) => named.has(w) && !short(w)).map((w) => written(w, team.has(w))),
+    ...(lines.length ? { members_in_short: inShort(lines) } : {}),
+    ...(rest.length ? { not_named: notNamed(rest) } : {}),
     ...(view.more_members ? { more_members: `${view.more_members} more members are not listed here` } : {}),
     ...(kind ? { kind: KIND_TEXT[kind] } : {}),
     ...(view.complete ? {} : { other_members: MEMBER_SEES }),
@@ -161,31 +217,60 @@ function describe(view, here, { brief = false } = {}) {
 }
 
 /**
- * The `cluster` block for a session in workspace `here`, or null when it is in no cluster.
- * @param {object[]} views fromList's
- * @param {string} here the session's workspace
+ * What a block may hold, from everything to the least (the master and the session's workspace, the rest counted). The
+ * first one that fits is the block.
  */
-export function clusterBlock(views, here) {
-  const inIt = (Array.isArray(views) ? views : []).filter((v) => v.master?.tenant === here || v.members.some((m) => m.tenant === here));
-  if (!inIt.length) return null;
-  const clusters = inIt.map((v) => ({
-    ...describe(v, here),
+function* plans({ clusters, teams, members }) {
+  yield { clusters, teams, named: members, fold: false };
+  yield { clusters, teams, named: members, fold: true };
+  for (let t = teams - 1; t >= 0; t -= 1) yield { clusters, teams: t, named: members, fold: true };
+  for (let n = members - 1; n >= 0; n -= 1) yield { clusters, teams: 0, named: n, fold: true };
+  for (let c = clusters - 1; c >= 1; c -= 1) yield { clusters: c, teams: 0, named: 0, fold: true };
+}
+
+function blockUnder(inIt, here, plan) {
+  const room = { teams: plan.teams, shown: 0, left: 0 };
+  const shown = inIt.slice(0, plan.clusters);
+  const clusters = shown.map((v) => ({
+    ...draw(v, here, plan, room),
     this_workspace: v.master?.tenant === here ? "the master" : `a member (${v.members.find((m) => m.tenant === here)?.copy ? CODE_COPY : CODE_OWN})`,
   }));
-  const all = clusters.flatMap((c) => c.workspaces);
+  const all = shown.flatMap((v) => workspacesOf(v, here));
   const others = all.filter((w) => !w.here);
   const kinds = [CODE_COPY, CODE_OWN].filter((k) => all.some((w) => w.code === k));
+  const more = inIt.length - shown.length;
   return {
     read_first: CLUSTER_READ_FIRST,
     clusters,
+    ...(more ? { more_clusters: `This workspace is in ${more} more ${more === 1 ? "cluster that is" : "clusters that are"} not shown here, for size.` } : {}),
     ...(kinds.length ? { code_means: Object.fromEntries(kinds.map((k) => [k, CODE_MEANS[k]])) } : {}),
-    ...(all.some((w) => "team" in w) ? { team_means: TEAM_LINES } : {}),
+    ...(room.shown ? { team_means: TEAM_LINES } : {}),
+    ...(room.left ? { teams_left_out: `For size, ${room.left} team ${room.left === 1 ? "line is" : "lines are"} not shown here (not the same as no team): open a workspace of yours to see its team.` } : {}),
     looking_at_the_others: [
       ...(others.some((w) => w.yours) ? [LOOK_YOURS] : []),
       ...(others.some((w) => !w.yours) ? [NOT_YOURS] : []),
       HOW,
     ].join(" "),
   };
+}
+
+/**
+ * The `cluster` block for a session in workspace `here`, or null when it is in no cluster. Never more than `maxChars`
+ * (JSON without indentation): what does not fit is left out in the order of `plans`, and said.
+ * @param {object[]} views fromList's
+ * @param {string} here the session's workspace
+ */
+export function clusterBlock(views, here, { maxChars = BLOCK_MAX_CHARS } = {}) {
+  const inIt = (Array.isArray(views) ? views : []).filter((v) => v.master?.tenant === here || v.members.some((m) => m.tenant === here));
+  if (!inIt.length) return null;
+  const teams = inIt.reduce((n, v) => n + workspacesOf(v, here).filter(saysTeam).length, 0);
+  const members = Math.max(...inIt.map((v) => v.members.length));
+  let block;
+  for (const plan of plans({ clusters: inIt.length, teams, members })) {
+    block = blockUnder(inIt, here, plan);
+    if (size(block) <= maxChars) break;
+  }
+  return block;
 }
 
 /** What stands in for the block when the picture could not be read: never silence, which reads as "no cluster". */
@@ -203,11 +288,12 @@ export const LIST_CLUSTERS_UNKNOWN =
 
 /**
  * The person's workspaces as a hierarchy, for ateam_switch_workspace: each workspace line says its cluster in a few words, and
- * `clusters` draws each cluster once (pure).
+ * `clusters` draws each cluster once (pure). The drawing is never more than `maxChars`: members are said in short first, then
+ * whole clusters are left out from the end and counted (`not_drawn`); each workspace's own line still says its cluster.
  * @param {object[]} workspaces Core's listWorkspaces `workspaces`
- * @returns {{ lines: Map<string, string>, clusters: object[] }}
+ * @returns {{ lines: Map<string, string>, clusters: object[], not_drawn: number }}
  */
-export function listPicture(workspaces) {
+export function listPicture(workspaces, { maxChars = LIST_CLUSTERS_MAX_CHARS } = {}) {
   const views = fromList(workspaces);
   const lines = new Map();
   for (const v of views) {
@@ -215,8 +301,17 @@ export function listPicture(workspaces) {
     if (v.master?.yours) add(v.master.tenant, `${v.name}: master`);
     for (const m of v.members) if (m.yours) add(m.tenant, `${v.name}: member, ${m.copy ? CODE_COPY : CODE_OWN}`);
   }
-  return { lines, clusters: views.map((v) => describe(v, null, { brief: true })) };
+  // The hierarchy only: no team line (room for none), every member named.
+  const drawn = (fold, n) => views.slice(0, n).map((v) => draw(v, null, { fold, named: v.members.length }, { teams: 0, shown: 0, left: 0 }));
+  let clusters = drawn(false, views.length);
+  if (size(clusters) > maxChars) clusters = drawn(true, views.length);
+  while (clusters.length && size(clusters) > maxChars) clusters = clusters.slice(0, -1);
+  return { lines, clusters, not_drawn: views.length - clusters.length };
 }
+
+/** For the list, when some clusters were left out of the drawing for size. */
+export const listNotDrawn = (n) =>
+  `${n} more ${n === 1 ? "cluster is" : "clusters are"} not drawn here, for size. Each workspace's own \`cluster\` line still says its cluster.`;
 
 export const LIST_CLUSTERS_NOTE =
   "`clusters` shows which of these workspaces belong together: a cluster is ONE solution across a master workspace and its " +
