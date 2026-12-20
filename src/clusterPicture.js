@@ -34,17 +34,19 @@ export const CLUSTER_READ_FIRST =
   "workspaces already do, then decide which workspace the change belongs in. Tell the user which cluster this is and which " +
   "of its workspaces they are in.";
 
-const CODE_COPY =
-  "a copy of the master's code: it follows the master's releases. Change the code in the master and send a release; a " +
-  "change made directly in a copy is overwritten by the next release. What must differ in this workspace belongs in its " +
-  "data, not in its code.";
-const CODE_OWN =
-  "its own code: it changes on its own, and a release of the master does not touch it. It works with the master through " +
-  "calls between them (sys.cluster.callTool, sys.cluster.askSkill) and what the master shares " +
-  "(solution.cluster.shared_tools, shared_skills, shared_folders).";
-
-const CODE_COPY_SHORT = "a copy of the master's code";
-const CODE_OWN_SHORT = "its own code";
+// A member's kind, as each workspace line says it, and what each kind means for a builder (said once per block: a cluster
+// may hold hundreds of members).
+const CODE_COPY = "a copy of the master's code";
+const CODE_OWN = "its own code";
+export const CODE_MEANS = Object.freeze({
+  [CODE_COPY]:
+    "It follows the master's releases. Change the code in the master and send a release; a change made directly in a copy " +
+    "is overwritten by the next release. What must differ in such a workspace belongs in its data, not in its code.",
+  [CODE_OWN]:
+    "It changes on its own, and a release of the master does not touch it. It works with the master through calls between " +
+    "them (sys.cluster.callTool, sys.cluster.askSkill) and what the master shares (solution.cluster.shared_tools, " +
+    "shared_skills, shared_folders).",
+});
 
 export const KIND_TEXT = Object.freeze({
   one_code:
@@ -57,7 +59,7 @@ export const KIND_TEXT = Object.freeze({
     "MIXED: some members are copies of the master's code and some have their own. Each workspace line says which.",
 });
 
-const TEAM_LINES = "Each `team` is the agents LIVE in that workspace now. For more than the names, open that workspace.";
+const TEAM_LINES = "A workspace's `team` is the agents LIVE in it now. For more than their names, open that workspace.";
 const HOW = `How a cluster works and what a solution can do across one: ateam_design_advisor (capability ${CLUSTER_CAPABILITY}).`;
 const LOOK_YOURS = "A workspace marked yours can be opened with ateam_switch_workspace (ask the user first; it moves every chat of this connection).";
 const NOT_YOURS = "A workspace not marked yours comes by name and kind only: ask the user what it does before you assume.";
@@ -162,7 +164,7 @@ function describe(view, here, { brief = false } = {}) {
     ...view.members.map((m) => ({
       tenant: m.tenant, name: m.name, part: "member",
       ...(m.tenant === here ? { here: true } : {}),
-      code: brief ? (m.copy ? CODE_COPY_SHORT : CODE_OWN_SHORT) : m.copy ? CODE_COPY : CODE_OWN,
+      code: m.copy ? CODE_COPY : CODE_OWN,
       ...(!brief && m.release ? { release: m.release } : {}),
       ...fields(m),
     })),
@@ -187,13 +189,16 @@ export function clusterBlock(views, here) {
   if (!inIt.length) return null;
   const clusters = inIt.map((v) => ({
     ...describe(v, here),
-    this_workspace: v.master?.tenant === here ? "the master" : `a member (${v.members.find((m) => m.tenant === here)?.copy ? CODE_COPY_SHORT : CODE_OWN_SHORT})`,
+    this_workspace: v.master?.tenant === here ? "the master" : `a member (${v.members.find((m) => m.tenant === here)?.copy ? CODE_COPY : CODE_OWN})`,
   }));
-  const others = clusters.flatMap((c) => c.workspaces).filter((w) => !w.here);
+  const all = clusters.flatMap((c) => c.workspaces);
+  const others = all.filter((w) => !w.here);
+  const kinds = [CODE_COPY, CODE_OWN].filter((k) => all.some((w) => w.code === k));
   return {
     read_first: CLUSTER_READ_FIRST,
-    ...(clusters.some((c) => c.workspaces.some((w) => "team" in w)) ? { team_lines: TEAM_LINES } : {}),
     clusters,
+    ...(kinds.length ? { code_means: Object.fromEntries(kinds.map((k) => [k, CODE_MEANS[k]])) } : {}),
+    ...(all.some((w) => "team" in w) ? { team_means: TEAM_LINES } : {}),
     looking_at_the_others: [
       ...(others.some((w) => w.yours) ? [LOOK_YOURS] : []),
       ...(others.some((w) => !w.yours) ? [NOT_YOURS] : []),
@@ -227,7 +232,7 @@ export function listPicture(workspaces) {
   for (const v of views) {
     const add = (tenant, text) => { if (tenant) lines.set(tenant, lines.has(tenant) ? `${lines.get(tenant)}; ${text}` : text); };
     if (v.master?.yours) add(v.master.tenant, `${v.name}: master`);
-    for (const m of v.members) if (m.yours) add(m.tenant, `${v.name}: member, ${m.copy ? CODE_COPY_SHORT : CODE_OWN_SHORT}`);
+    for (const m of v.members) if (m.yours) add(m.tenant, `${v.name}: member, ${m.copy ? CODE_COPY : CODE_OWN}`);
   }
   return { lines, clusters: views.map((v) => describe(v, null, { brief: true })) };
 }

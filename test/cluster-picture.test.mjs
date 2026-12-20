@@ -15,7 +15,7 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
-import { fromList, fromMap, clusterBlock, listPicture, clusterUnknown, KIND_TEXT, CLUSTER_READ_FIRST } from "../src/clusterPicture.js";
+import { fromList, fromMap, clusterBlock, listPicture, clusterUnknown, KIND_TEXT, CODE_MEANS, CLUSTER_READ_FIRST } from "../src/clusterPicture.js";
 import { _setCoreFetch, deriveServiceSecret } from "../src/grantAuth.js";
 import { seedGrantSession } from "../src/grantSession.js";
 import { setSessionCredentials, clearSession, getCredentials } from "../src/api.js";
@@ -60,7 +60,7 @@ const MEMBER_ONLY_LIST = [
 test("the master's block holds the whole cluster: every member, its kind, and the teams the person may read", () => {
   const block = clusterBlock(fromList(OWNER_LIST), "ti-hq");
   assert.equal(block.read_first, CLUSTER_READ_FIRST);
-  assert.match(block.team_lines, /LIVE in that workspace/);
+  assert.match(block.team_means, /LIVE in it now/);
   assert.equal(block.clusters.length, 1);
   const c = block.clusters[0];
   assert.equal(c.cluster, "Token Israel");
@@ -70,9 +70,14 @@ test("the master's block holds the whole cluster: every member, its kind, and th
   ]);
   // The team that was "missing" on prod: it is in the member, and the block says so.
   assert.deepEqual(c.workspaces[1].team.agents, ["Desk trader", "Risk officer", "Settlement clerk"]);
-  assert.match(c.workspaces[1].code, /its own code/);
-  assert.match(c.workspaces[2].code, /a copy of the master's code/);
-  assert.match(c.workspaces[2].code, /overwritten by the next release/);
+  assert.equal(c.workspaces[1].code, "its own code");
+  assert.equal(c.workspaces[2].code, "a copy of the master's code");
+  assert.equal("code" in c.workspaces[0], false, "the master is no member: it has no kind");
+  // What each kind means is said once for the block, however many members there are.
+  assert.deepEqual(Object.keys(block.code_means), ["a copy of the master's code", "its own code"]);
+  assert.match(block.code_means["a copy of the master's code"], /overwritten by the next release/);
+  assert.match(block.code_means["its own code"], /sys\.cluster\.callTool/);
+  assert.equal(block.code_means["its own code"], CODE_MEANS["its own code"]);
   // A workspace that is not the person's comes by name and kind only.
   assert.equal("team" in c.workspaces[2], false);
   assert.equal(c.kind, KIND_TEXT.mixed);
@@ -99,6 +104,8 @@ test("the kind of a cluster: one code, own code, mixed", () => {
     clusters: [{ id: "c", name: "C", role: "master", members: copies.map((copy, i) => ({ tenant: `w${i}`, name: `W${i}`, copy, yours: false })) }],
   }];
   assert.equal(clusterBlock(fromList(cluster([true, true])), "m").clusters[0].kind, KIND_TEXT.one_code);
+  assert.deepEqual(Object.keys(clusterBlock(fromList(cluster([true, true])), "m").code_means), ["a copy of the master's code"], "only the kinds this block holds are explained");
+  assert.equal("code_means" in clusterBlock(fromList(cluster([])), "m"), false);
   assert.equal(clusterBlock(fromList(cluster([false, false])), "m").clusters[0].kind, KIND_TEXT.own_code);
   assert.equal(clusterBlock(fromList(cluster([true, false])), "m").clusters[0].kind, KIND_TEXT.mixed);
   assert.equal("kind" in clusterBlock(fromList(cluster([])), "m").clusters[0], false, "a master with no member yet has no kind to state");
@@ -155,7 +162,7 @@ test("the workspace's own view (a key) is said the same way as the person's list
   assert.equal(m.this_workspace, "a member (a copy of the master's code)");
   assert.equal(m.kind, KIND_TEXT.one_code);
   assert.match(m.other_members, /not shown to a member/);
-  assert.equal("team_lines" in clusterBlock(member, "ti-branch"), false, "a key's view carries no team line, so nothing is said about them");
+  assert.equal("team_means" in clusterBlock(member, "ti-branch"), false, "a key's view carries no team line, so nothing is said about them");
   // No workspace is "yours" on a key: every other one comes by name and kind, and the block says to ask.
   assert.match(clusterBlock(member, "ti-branch").looking_at_the_others, /name and kind only/);
   assert.doesNotMatch(clusterBlock(member, "ti-branch").looking_at_the_others, /ateam_switch_workspace/);
