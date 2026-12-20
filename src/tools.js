@@ -161,6 +161,8 @@ import { isTimeoutError, jsonBodyOf, jsonVerdictOf, callTransport, formatError, 
 // Personal sign-in: the grant's workspaces come from Core; the key stays in this server (grantAuth.js).
 import { listGrantWorkspaces, chooseWorkspace, peekGrantWorkspace, actsAs, refusalText, refusalCode, forgetResolve } from "./grantAuth.js";
 import { workspaceLine, PROD_SWITCH_CONFIRM } from "./signInSteps.js";
+// The cluster a workspace is in, as a builder is told it: ONE composer for both sign-ins (clusterPicture.js).
+import { fromList, clusterBlock, clusterUnknown, listPicture, listNotDrawn, LIST_CLUSTERS_NOTE, LIST_CLUSTERS_UNKNOWN } from "./clusterPicture.js";
 import {
   LOCAL_WHILE_REMOTE, remoteOf, offerOf, setRemote, leftRemote, ensureLink, approveDevResult, forwardToolCall, peerJson,
   personOf, refuseOtherPerson,
@@ -1862,6 +1864,7 @@ export const tools = [
     description:
       "Move this session to ANOTHER workspace of the same person, with no sign-out and no key to paste. " +
       "Call it with no `tenant` to list them (the current one is marked), with `tenant` to switch; the workspace's key goes to this server, never into the chat. Afterwards say which workspace you are on before changing anything. " +
+      "The list shows which workspaces form a CLUSTER (master and members: ONE solution); a switch into one returns its `cluster`. " +
       "PERSONAL SIGN-IN (the user approved this connection in the A-Team app): works in every environment; a switch into a PROD workspace needs the user's yes first (confirm_prod). " +
       "The production connector can also reach the user's DEV workspaces when its SysAdmin turned that on: the list shows both, each with its environment; the first time, pass environment \"dev\" and the answer asks the user to approve once on DEV (a link they open), then call again. " +
       "With a workspace KEY instead, it is refused, with the reason, outside the dev environment, when the key was not minted by a signed-in person, when its workspace has more than one owner/admin, or when the person is not owner/admin of the target; calls then run as the person who minted that workspace's key.",
@@ -2502,7 +2505,7 @@ export const tools = [
   {
     name: "ateam_list_solutions",
     core: true,
-    description: "List the solution deployed in this workspace. A workspace holds exactly ONE solution: the list has that single entry (or none yet), and there is no way to create additional ones. Deploying a solution with a different id REPLACES (deletes) the existing one.",
+    description: "List the solution deployed in this workspace. A workspace holds exactly ONE solution: the list has that single entry (or none yet), and there is no way to create additional ones. Deploying a solution with a different id REPLACES (deletes) the existing one. When the workspace is part of a cluster (several workspaces that form one solution), the answer carries a `cluster` block: read it before you judge this workspace's team.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -6198,6 +6201,148 @@ function _withRewriteHint(result, before, after, filePath) {
 const ONE_SOLUTION_NOTE =
   "A workspace holds exactly ONE solution. If one is listed, it is the only solution in this workspace, and there is NO way to create additional ones. Deploying a solution with a different id REPLACES (deletes) the existing one; to keep it, build the other solution in another workspace.";
 
+/**
+ * THE CLUSTER PICTURE OF THIS SESSION'S WORKSPACE, to spread into an answer: { cluster } or, in no cluster, {}.
+ *
+ * A builder works in one workspace; a cluster is ONE solution across several (clusterPicture.js says why it must be told).
+ * It rides on every answer a builder reads when it ARRIVES in a workspace: ateam_bootstrap, a sign-in's and a switch's
+ * answer ("already on it" too), ateam_list_solutions.
+ *
+ * WHERE IT IS READ. A personal sign-in: the person's own list from Core (grantAuth.js listGrantWorkspaces), which carries
+ * each workspace's clusters and, in a cluster, its team line. Any other sign-in has no person-level list: the Builder
+ * engine's GET /deploy/cluster, this workspace's own picture. Core decides who sees whom in both.
+ *
+ * "NO BLOCK" MEANS "IN NO CLUSTER", SO IT IS SAID ONLY ON PROOF. Core's answer must say the picture was read
+ * (`clusters_read`: a Core that never sent the picture is not proof), and an answer that names clusters but not this
+ * workspace is no proof either. Everything else is `unknown` with why: a failed read, a refusal, an older server, a
+ * master key (nobody's sign-in, so nothing is read for it). It never fails the answer it rides on: the briefing and the
+ * solution list are worth more than this block.
+ *
+ * NOT HERE: a session that is not signed in (no workspace), and a DEV workspace reached through the DEV connector (its
+ * calls are passed on, and DEV's answer carries DEV's picture).
+ *
+ * @param {{ listed?: object }} [opts] listed: Core's list when the caller has just read it (a switch), to read it once.
+ */
+async function clusterOfSession(sessionId, { listed = null } = {}) {
+  const ctx = signInContext(sessionId);
+  if (!ctx.signedIn || ctx.remote) return {};
+  if (ctx.masterMode) return { cluster: clusterUnknown("a master key is no person's sign-in, so nothing is read for it") };
+  // Core's rows → the block. Rows that name clusters for this workspace but do not place it in one prove nothing.
+  const placed = (rows, here) => {
+    const block = clusterBlock(fromList(rows), here);
+    if (block) return { cluster: block };
+    const named = rows.find((w) => w.tenant === here)?.clusters;
+    return Array.isArray(named) && named.length ? { cluster: clusterUnknown("the answer did not place this workspace in the clusters it named") } : {};
+  };
+  try {
+    const grant = grantOfSession(sessionId);
+    if (grant) {
+      const here = ctx.tenant;
+      if (!here) return {};
+      const l = listed || await listGrantWorkspaces(grant.token);
+      if (!l?.ok) return { cluster: clusterUnknown(refusalText(l)) };
+      if (l.clusters_read !== true) return { cluster: clusterUnknown(pictureNotRead(l)) };
+      const mine = Array.isArray(l.workspaces) ? l.workspaces : [];
+      if (!mine.some((w) => w.tenant === here)) return { cluster: clusterUnknown("this workspace is not in your list just now") };
+      return placed(mine, here);
+    }
+    // A side read: one try and a short wait. The engine reads it as the key's own person, whoever a test last ran as.
+    const map = await get("/deploy/cluster", sessionId, { timeoutMs: CLUSTER_READ_MS, retries: 0 });
+    const here = map?.workspace || ctx.tenant;
+    if (!map || map.ok !== true || !Array.isArray(map.clusters) || !here) return { cluster: clusterUnknown() };
+    // The workspace's own picture is one row of the shape a person's list has.
+    return placed([{ tenant: here, name: map.workspace_name, clusters: map.clusters }], here);
+  } catch (err) {
+    return { cluster: clusterUnknown(clusterWhyNot(err)) };
+  }
+}
+
+const CLUSTER_READ_MS = 15_000;
+
+/** Why a list answer is no proof of the cluster picture: Core said it could not read it, or never sent it (an older Core). */
+const pictureNotRead = (list) => (list?.clusters_read === false ? "" : "this server does not answer that yet");
+
+/** Why the cluster read failed, in a few words (the API's own sentence when it gave one). */
+function clusterWhyNot(err) {
+  const body = jsonBodyOf(err?.body);
+  if (body?.code === "KEY_HAS_NO_PERSON") return "this sign-in's key belongs to no person, so it may not read it";
+  if (err?.status === 404) return "this server does not answer that yet";
+  // The API's own sentence first: a 502 with one is an answer, not a wait that ran out.
+  if (typeof body?.error === "string" && body.error) return body.error.slice(0, 200);
+  if (isTimeoutError(err)) return "no answer in time";
+  return err?.status ? `the API answered ${err.status}` : "no answer";
+}
+
+/**
+ * On a sign-in with a key (ateam_auth): the block, as on every arrival. The platform's own session (ateam-proxy-mcp) signs
+ * a workspace in before EVERY call, so its block rides on the briefing and the solution list it asks for, not on each sign-in.
+ */
+const clusterOnSignIn = (sessionId) => (signInContext(sessionId).audience === "platform" ? {} : clusterOfSession(sessionId));
+
+/**
+ * A list of the person's workspaces with the cluster picture drawn in (clusterPicture.js listPicture): each row says its
+ * cluster in a few words, and `clusters` draws each cluster once. `rows`: Core's rows, with `clusters` where it sent them.
+ * `read`: Core's own `clusters_read`. Anything but true (it could not read the picture, or it is an older Core that never
+ * sends it) is said, because a list with no cluster on it reads as "no cluster".
+ * @returns {{ lineOf: (tenant: string) => object, extra: object }}
+ */
+function listWithClusters(rows, { environment = null, read } = {}) {
+  const picture = listPicture(rows);
+  return {
+    lineOf: (tenant) => (picture.lines.has(tenant) ? { cluster: picture.lines.get(tenant) } : {}),
+    extra: {
+      ...(picture.clusters.length && {
+        clusters: picture.clusters.map((c) => ({ ...c, ...(environment && { environment }) })),
+        clusters_note: LIST_CLUSTERS_NOTE,
+      }),
+      ...(picture.not_drawn > 0 && { clusters_not_drawn: listNotDrawn(picture.not_drawn) }),
+      ...(read !== true && { clusters_unknown: LIST_CLUSTERS_UNKNOWN }),
+    },
+  };
+}
+
+/**
+ * The solution deployed in this workspace, with its repository: ateam_list_solutions without the cluster block
+ * (ateam_bootstrap's onboarding reads this too, and carries its own cluster block).
+ */
+async function listSolutions(sid) {
+  const raw = await get("/deploy/solutions", sid);
+
+  // Enrich each solution with GitHub metadata (repo_url, branch, CLAUDE.md)
+  // so an agent sees everything it needs to clone + onboard in one call.
+  // Fetches run in parallel; failures are non-fatal (fall back to the raw row).
+  const solutions = Array.isArray(raw?.solutions) ? raw.solutions : Array.isArray(raw) ? raw : [];
+  const enriched = await Promise.all(solutions.map(async (s) => {
+    const out = { ...s };
+    try {
+      const gh = await get(apiPath`/deploy/solutions/${s.id}/github/status`, sid);
+      if (gh?.exists && gh.repo_url) {
+        out.repo_url = gh.repo_url;
+        out.github_full_name = gh.full_name || null;
+        out.default_branch = gh.default_branch || "main";
+        out.latest_commit_sha = gh.latest_commit?.sha || null;
+        // Probe for agent-onboarding doc; swallow 404 etc.
+        try {
+          const probe = await get(apiPath`/deploy/solutions/${s.id}/github/read?path=CLAUDE.md`, sid);
+          out.has_claude_md = Boolean(probe?.content);
+        } catch { out.has_claude_md = false; }
+        out.local_dev_quickstart = {
+          _note: "Share these 3 lines with a developer (or their agent). They will clone the repo and, if CLAUDE.md is present, their agent sees the full onboarding on session start.",
+          clone: `git clone ${gh.repo_url}`,
+          cd: `cd ${(gh.full_name || "").split("/").pop() || s.id}`,
+          // It said `ateam_auth(api_key: "adas_<tenant>_<hex>")` (e75feac):
+          // an agent typing a key, in a format bff5934 retired.
+          auth_in_new_session: "Call ateam_bootstrap: its `session` field says which workspace the session is on and how to sign in — never with a key in the chat.",
+          needs_github_collaborator_access: !gh.repo_url.includes("public") ? true : false,
+        };
+      }
+    } catch { /* non-fatal — leave the row as-is */ }
+    return out;
+  }));
+  // Said only when the list agrees with it: a legacy row count above one would contradict the note.
+  return enriched.length > 1 ? { ...raw, solutions: enriched } : { ...raw, solutions: enriched, note: ONE_SOLUTION_NOTE };
+}
+
 export const handlers = {
   // (_args, sid) — the SESSION ID IS LOAD-BEARING HERE.
   //
@@ -6215,10 +6360,14 @@ export const handlers = {
   // dangerous direction is the mirror image — believing you are on dev.
   ateam_bootstrap: async (_args, sid) => {
     const workspaces = workspaceOffered(sid);
+    const cluster = await clusterOfSession(sid);
     return ({
     // FIRST: where this session is and how to move (signInSteps.js). A session
     // was on one workspace while the user needed another, and nothing said which.
     session: openingFor(sid),
+    // THEN: the cluster this workspace is part of, when it is in one (clusterOfSession). A builder that read one workspace
+    // of a cluster as the whole solution called a cluster's master "a single generalist, not yet a team" (Arie, 2026-12-20).
+    ...cluster,
     served_by: servedBy(sid),
     runtime: {
       ateam_mcp_version: MCP_VERSION,
@@ -6273,6 +6422,7 @@ export const handlers = {
         connector: "External system integration via MCP tools",
         governance: "Permissions, grants, handoffs, auditability",
         deploy: "Activation into controlled runtime on A-Team Core",
+        cluster: "Several workspaces that form ONE solution: a master workspace and its members (a head office and its branches, one workspace per customer, a business and its departments). A workspace holds one solution; a cluster is how a solution spans workspaces. When this session's workspace is in one, this result carries a `cluster` block: the team is the whole cluster's, not this workspace's alone.",
       },
     },
     minimal_authoring: {
@@ -6596,15 +6746,19 @@ export const handlers = {
     const wanted = typeof tenant === "string" ? tenant.trim() : "";
     if (!wanted) {
       const out = await get("/auth/workspaces", sessionId);
+      // Core's rows carry each workspace's clusters; the list says them as a hierarchy (listWithClusters), not raw.
+      const rows = Array.isArray(out.workspaces) ? out.workspaces : [];
+      const { lineOf, extra } = listWithClusters(rows, { read: out.clusters_read });
       return {
         ok: true,
         current: out.current,
-        workspaces: out.workspaces,
+        workspaces: rows.map(({ clusters: _c, team: _t, team_unreadable: _u, team_skipped: _s, ...w }) => ({ ...w, ...lineOf(w.tenant) })),
+        ...extra,
         message: "Workspaces you can switch to (current one marked). Call ateam_switch_workspace with tenant to switch.",
       };
     }
     const out = await post("/auth/workspaces/switch", { tenant: wanted }, sessionId);
-    if (out.same) return { ok: true, tenant: out.tenant, message: `Already on workspace "${out.tenant}".` };
+    if (out.same) return { ok: true, tenant: out.tenant, message: `Already on workspace "${out.tenant}".`, ...(await clusterOfSession(sessionId)) };
     if (!out.api_key) {
       return { ok: false, message: `The API did not return a key for "${wanted}". Nothing changed.` };
     }
@@ -6619,6 +6773,8 @@ export const handlers = {
       environment: signedIn.environment,
       note: out.note,
       message: `Switched to workspace "${signedIn.tenant}". ${signedIn.message}`,
+      // The cluster the new workspace is part of: the sign-in above read it, except on the platform's session (clusterOnSignIn).
+      ...(signInContext(sessionId).audience === "platform" ? await clusterOfSession(sessionId) : "cluster" in signedIn ? { cluster: signedIn.cluster } : {}),
     };
   },
 
@@ -6788,6 +6944,8 @@ export const handlers = {
         }),
         base_url: shownBase(getBaseUrl(sessionId)),
         message: `Authenticated to tenant "${resolvedTenant}"${urlNote}. ${result.solutions?.length || 0} solution(s) found.`,
+        // A sign-in is an arrival in a workspace: the cluster it is part of, when it is in one.
+        ...(await clusterOnSignIn(sessionId)),
       };
     } catch (err) {
       // OPEN-18: a well-formed `adas_<tenant>_<hex>` key that's rejected is often
@@ -7748,42 +7906,8 @@ export const handlers = {
     return post(apiPath`/deploy/mcp-store/${connector_id}`, { files: resolved }, sid);
   },
 
-  ateam_list_solutions: async (_args, sid) => {
-    const raw = await get("/deploy/solutions", sid);
-    // Enrich each solution with GitHub metadata (repo_url, branch, CLAUDE.md)
-    // so an agent sees everything it needs to clone + onboard in one call.
-    // Fetches run in parallel; failures are non-fatal (fall back to the raw row).
-    const solutions = Array.isArray(raw?.solutions) ? raw.solutions : Array.isArray(raw) ? raw : [];
-    const enriched = await Promise.all(solutions.map(async (s) => {
-      const out = { ...s };
-      try {
-        const gh = await get(apiPath`/deploy/solutions/${s.id}/github/status`, sid);
-        if (gh?.exists && gh.repo_url) {
-          out.repo_url = gh.repo_url;
-          out.github_full_name = gh.full_name || null;
-          out.default_branch = gh.default_branch || "main";
-          out.latest_commit_sha = gh.latest_commit?.sha || null;
-          // Probe for agent-onboarding doc; swallow 404 etc.
-          try {
-            const probe = await get(apiPath`/deploy/solutions/${s.id}/github/read?path=CLAUDE.md`, sid);
-            out.has_claude_md = Boolean(probe?.content);
-          } catch { out.has_claude_md = false; }
-          out.local_dev_quickstart = {
-            _note: "Share these 3 lines with a developer (or their agent). They will clone the repo and, if CLAUDE.md is present, their agent sees the full onboarding on session start.",
-            clone: `git clone ${gh.repo_url}`,
-            cd: `cd ${(gh.full_name || "").split("/").pop() || s.id}`,
-            // It said `ateam_auth(api_key: "adas_<tenant>_<hex>")` (e75feac):
-            // an agent typing a key, in a format bff5934 retired.
-            auth_in_new_session: "Call ateam_bootstrap: its `session` field says which workspace the session is on and how to sign in — never with a key in the chat.",
-            needs_github_collaborator_access: !gh.repo_url.includes("public") ? true : false,
-          };
-        }
-      } catch { /* non-fatal — leave the row as-is */ }
-      return out;
-    }));
-    // Said only when the list agrees with it: a legacy row count above one would contradict the note.
-    return enriched.length > 1 ? { ...raw, solutions: enriched } : { ...raw, solutions: enriched, note: ONE_SOLUTION_NOTE };
-  },
+  // The cluster this workspace is part of, when it is in one: the solution listed here is then one part of a larger one.
+  ateam_list_solutions: async (_args, sid) => ({ ...(await listSolutions(sid)), ...(await clusterOfSession(sid)) }),
 
   ateam_get_solution: async ({ solution_id, view, skill_id, section, offset, limit }, sid) => {
     const base = apiPath`/deploy/solutions/${solution_id}`;
@@ -9796,12 +9920,20 @@ function formatResult(result, toolName) {
   // stapled to the end of it. That sentence is what made the output
   // unparseable, and it says "truncated" about a document that already
   // explains its own omissions in a field.
-  if (summary.startsWith("{") && summary.includes('"_truncation"')) return summary;
-  return summary + `\n\n(Response truncated from ${json.length.toLocaleString()} chars. Use more specific queries to get smaller results.)`;
+  if (summary?.startsWith("{") && summary.includes('"_truncation"')) return summary;
+  if (summary === null) {
+    // No summary of its own. INDENTATION GOES FIRST: the whole answer without it, when that fits. Nothing is left out, so
+    // nothing says "truncated". (The first briefing is about 46,000 characters with its indentation and 42,000 without;
+    // with a cluster block on it, it used to be cut in the middle of a word and was no JSON any more.)
+    const whole = JSON.stringify(result);
+    if (whole.length <= MAX_RESPONSE_CHARS) return whole;
+  }
+  return (summary ?? json.slice(0, MAX_RESPONSE_CHARS)) + `\n\n(Response truncated from ${json.length.toLocaleString()} chars. Use more specific queries to get smaller results.)`;
 }
 
 /**
- * Create a useful summary for large results.
+ * A summary of its own for a large result of a tool that has one; null for every other tool (formatResult then sends the
+ * answer whole without its indentation when that fits, and only cuts when it does not).
  */
 function summarizeLargeResult(result, toolName) {
   // Spec responses — drop the BIGGEST section, keep every other one WHOLE.
@@ -9841,8 +9973,7 @@ function summarizeLargeResult(result, toolName) {
     }, null, 2).slice(0, MAX_RESPONSE_CHARS);
   }
 
-  // Generic fallback — truncate
-  return JSON.stringify(result, null, 2).slice(0, MAX_RESPONSE_CHARS);
+  return null;
 }
 
 // How many names (omitted-entry ids, stubbed-object keys, section names) an
@@ -10056,7 +10187,9 @@ async function switchGrantWorkspace(grant, { tenant, confirm_prod, environment }
   if (!listed.ok) return { ok: false, code: refusalCode(listed), message: `Could not list your workspaces: ${refusalText(listed)}` };
   const current = remote ? null : peekGrantWorkspace(grant.gid)?.tenant || null;
   const env = listed.env || grant.env || null;
-  const workspaces = (listed.workspaces || []).map((w) => ({ tenant: w.tenant, name: w.name, role: w.role, environment: env, current: w.tenant === current }));
+  // The cluster picture, drawn into the list: each row says its cluster in a few words, `clusters` draws each one once.
+  const { lineOf, extra: clustersOfList } = listWithClusters(listed.workspaces || [], { environment: env, read: listed.clusters_read });
+  const workspaces = (listed.workspaces || []).map((w) => ({ tenant: w.tenant, name: w.name, role: w.role, environment: env, current: w.tenant === current, ...lineOf(w.tenant) }));
   // DEV's own list, when DEV is linked (never starts a link): for the full list, and to catch a name in both.
   const dev = offer && wantEnv !== "prod" && offer.linked ? await devList(grant, sessionId) : null;
 
@@ -10067,12 +10200,14 @@ async function switchGrantWorkspace(grant, { tenant, confirm_prod, environment }
       // Who is signed in here: the production connector compares it with DEV's (envLink.js, the same person).
       ...(grant.email && { signed_in_as: { email: grant.email } }),
       workspaces,
+      ...clustersOfList,
       message: workspaces.length
         ? "Your workspaces (owner or admin; the current one is marked). Call ateam_switch_workspace with tenant to switch."
         : "You are not owner or admin of any active workspace in this environment, so there is none to work in.",
     };
     if (dev?.workspaces) {
       out.workspaces = [...workspaces, ...dev.workspaces];
+      addDevPicture(out, dev.json);
       out.message = "Your workspaces in PROD and DEV (owner or admin; the current one is marked). Call ateam_switch_workspace with tenant to switch, and environment when a name is in both.";
     } else if (offer && wantEnv !== "prod") {
       out.dev = dev?.note || { linked: false, how: DEV_HOW };
@@ -10099,7 +10234,7 @@ async function switchGrantWorkspace(grant, { tenant, confirm_prod, environment }
         (offer && !offer.linked ? ` ${DEV_HOW}` : dev?.note?.error ? ` (Your DEV workspaces could not be checked: ${dev.note.error})` : ""),
     };
   }
-  if (!remote && wanted === current) return { ok: true, tenant: current, environment: env, message: `Already on workspace "${current}".` };
+  if (!remote && wanted === current) return { ok: true, tenant: current, environment: env, message: `Already on workspace "${current}".`, ...(await clusterOfSession(sessionId, { listed })) };
   if (env === "prod" && confirm_prod !== true) {
     const unchecked = offer?.linked && dev?.note?.error ? ` (Whether DEV also has a workspace named "${wanted}" could not be checked just now: ${dev.note.error}.)` : "";
     return {
@@ -10125,6 +10260,8 @@ async function switchGrantWorkspace(grant, { tenant, confirm_prod, environment }
     name: w.name,
     environment: w.env,
     message: `Switched to workspace "${w.name}" (${w.env}). ${actsAs(w)} Every chat of this connection is on it now.`,
+    // The cluster the new workspace is part of, when it is in one, from the list read above.
+    ...(await clusterOfSession(sessionId, { listed })),
   };
 }
 
@@ -10135,8 +10272,25 @@ async function devList(grant, sessionId) {
   const { json, text } = await peerJson(sessionId, grant, "ateam_switch_workspace", {});
   if (!json?.ok || !Array.isArray(json.workspaces)) return { note: { linked: true, error: String(json?.message || text || "no answer").slice(0, 300) } };
   if (!samePerson(grant, json)) return { note: { linked: true, error: `DEV is linked to ${json?.signed_in_as?.email || "another account"}, not to ${grant.email || "this account"}; ask to switch with environment "dev" to approve it again` } };
-  const remote = remoteOf(grant.gid);
-  return { workspaces: json.workspaces.map((w) => ({ tenant: w.tenant, name: w.name, role: w.role, environment: "dev", current: !!remote && w.current === true })), json };
+  return { workspaces: devRows(json, remoteOf(grant.gid)), json };
+}
+
+/** DEV's rows as this connector shows them: each tagged dev, with the cluster line DEV drew on it. */
+const devRows = (json, remote) => json.workspaces.map((w) => ({
+  tenant: w.tenant, name: w.name, role: w.role, environment: "dev", current: !!remote && w.current === true,
+  ...(typeof w.cluster === "string" && { cluster: w.cluster }),
+}));
+
+/** DEV's clusters as DEV drew them, added to a list answer (a cluster never spans environments). */
+function addDevPicture(out, json) {
+  const drawn = Array.isArray(json?.clusters) ? json.clusters : [];
+  if (drawn.length) {
+    out.clusters = [...(out.clusters || []), ...drawn];
+    out.clusters_note = LIST_CLUSTERS_NOTE;
+  }
+  if (typeof json?.clusters_unknown === "string" && !out.clusters_unknown) out.clusters_unknown = json.clusters_unknown;
+  if (typeof json?.clusters_not_drawn === "string" && !out.clusters_not_drawn) out.clusters_not_drawn = json.clusters_not_drawn;
+  return out;
 }
 
 /** DEV must be approved by the person signed in here: the same email (case-insensitive) on both sides. */
@@ -10181,9 +10335,9 @@ async function switchToDev(grant, { wanted, offer, remote, start }, sessionId) {
     };
   }
   const linkedAs = fresh ? `DEV is now linked to this connection (approved as ${json.signed_in_as.email}). ` : "";
-  const devWorkspaces = json.workspaces.map((w) => ({ tenant: w.tenant, name: w.name, role: w.role, environment: "dev", current: !!remote && w.current === true }));
+  const devWorkspaces = devRows(json, remote);
   if (!wanted) {
-    return { ok: true, environment: "dev", workspaces: devWorkspaces, message: `${linkedAs}Your DEV workspaces (owner or admin). Call ateam_switch_workspace with tenant to switch.` };
+    return addDevPicture({ ok: true, environment: "dev", workspaces: devWorkspaces, message: `${linkedAs}Your DEV workspaces (owner or admin). Call ateam_switch_workspace with tenant to switch.` }, json);
   }
   const target = devWorkspaces.find((w) => w.tenant === wanted);
   if (!target) {
@@ -10214,6 +10368,8 @@ async function switchToDev(grant, { wanted, offer, remote, start }, sessionId) {
     environment: "dev",
     message: `${linkedAs}Switched to DEV workspace "${name}". Every chat of this connection now works in DEV: its calls are passed on to the DEV connector. ` +
       String(moved.json.message || "").replace(/^Switched to workspace ".*?" \(dev\)\.\s*/, ""),
+    // The cluster the DEV workspace is part of, as DEV's own switch answered it.
+    ...(moved.json.cluster && typeof moved.json.cluster === "object" && { cluster: moved.json.cluster }),
   };
 }
 
@@ -10475,7 +10631,7 @@ export async function handleToolCall(name, args, sessionId) {
       try {
         const creds = getCredentials(sessionId);
         if (isExplicitlyAuthenticated(sessionId)) {
-          const listed = await handlers.ateam_list_solutions({}, sessionId);
+          const listed = await listSolutions(sessionId);
           const solutions = Array.isArray(listed?.solutions) ? listed.solutions : [];
           if (solutions.length > 0) {
             result.tenant_onboarding = {

@@ -46,7 +46,7 @@ function prodCore({ linkOn = true, remote = null, devRefresh = null, email = "ar
         remote: g.remote, link: linkOn ? { env: "dev", linked: !!g.devRefresh } : null };
       if (params.tenant) out.workspace = { tenant: params.tenant, allowed: true };
     } else if (method === "listWorkspaces") {
-      out = { ok: true, env: "prod", current: g.lastTenant, workspaces: [{ tenant: "jaisos", name: "JAISOS", role: "owner" }, { tenant: "both", name: "Both P", role: "owner" }] };
+      out = { ok: true, env: "prod", current: g.lastTenant, workspaces: [{ tenant: "jaisos", name: "JAISOS", role: "owner" }, { tenant: "both", name: "Both P", role: "owner" }], clusters_read: true };
     } else if (method === "workspaceKey") {
       if (g.remote && params.leave_remote !== true) out = { ok: false, status: 409, body: { code: "REMOTE_ACTIVE", error: "in DEV" } };
       else { g.remote = null; g.lastTenant = params.tenant; out = { ok: true, tenant: params.tenant, name: params.tenant.toUpperCase(), env: "prod", api_key: `adas_prod_${params.tenant}_${HEX}`, key_minted_by: null, person: { email } }; }
@@ -65,7 +65,7 @@ function prodCore({ linkOn = true, remote = null, devRefresh = null, email = "ar
 }
 
 /** The DEV connector: device code, token renewal, and an MCP endpoint that answers like a DEV personal sign-in. */
-function devConnector({ approvedAs = "arie@x.com", workspaces = [{ tenant: "vc-ai", name: "VC AI" }, { tenant: "both", name: "Both D" }] } = {}) {
+function devConnector({ approvedAs = "arie@x.com", workspaces = [{ tenant: "vc-ai", name: "VC AI" }, { tenant: "both", name: "Both D" }], listExtra = {}, switchExtra = {} } = {}) {
   const st = { approved: false, denied: false, refreshes: 0, revoked: false, current: null, calls: [], authz: [], deviceStarts: 0, access: "atg_dev_1", refresh: "atr_dev_1", down: false };
   _setPeerFetch(async (url, init = {}) => {
     if (st.down) throw new Error("connect ECONNREFUSED");
@@ -106,11 +106,11 @@ function devConnector({ approvedAs = "arie@x.com", workspaces = [{ tenant: "vc-a
         st.calls.push({ name, args: a });
         let out;
         if (name === "ateam_switch_workspace" && !a.tenant) {
-          out = { workspace: "Workspace: none chosen yet", ok: true, environment: "dev", signed_in_as: { email: approvedAs }, workspaces: workspaces.map((w) => ({ ...w, role: "owner", environment: "dev", current: w.tenant === st.current })) };
+          out = { workspace: "Workspace: none chosen yet", ok: true, environment: "dev", signed_in_as: { email: approvedAs }, workspaces: workspaces.map((w) => ({ ...w, role: "owner", environment: "dev", current: w.tenant === st.current })), ...listExtra };
         } else if (name === "ateam_switch_workspace") {
           const w = workspaces.find((x) => x.tenant === a.tenant);
           if (w) st.current = w.tenant;
-          out = w ? { workspace: `Workspace: ${w.name} (dev)`, ok: true, tenant: w.tenant, name: w.name, environment: "dev", message: `Switched to workspace "${w.name}" (dev). Signed in as ${approvedAs}.` }
+          out = w ? { workspace: `Workspace: ${w.name} (dev)`, ok: true, tenant: w.tenant, name: w.name, environment: "dev", message: `Switched to workspace "${w.name}" (dev). Signed in as ${approvedAs}.`, ...switchExtra }
             : { ok: false, code: "NOT_YOUR_WORKSPACE", message: "no" };
         } else {
           out = { workspace: `Workspace: ${st.current} (dev)`, ok: true, ran_on: "dev", tool: name };
@@ -421,5 +421,56 @@ test("the DEV link carries the app the person signed in through, so DEV's spend 
   const asked = await switchTo(s, { tenant: "vc-ai", environment: "dev" });
   assert.equal(asked.code, "APPROVE_DEV", JSON.stringify(asked));
   assert.equal(dev.deviceApp, "claude");
+  clearSession(s);
+});
+
+// The cluster picture (src/clusterPicture.js) of a DEV workspace is DEV's to draw: this connector passes it on.
+// Regression (self-check 2026-12-20): the switch into a DEV workspace and the DEV-only list dropped it, so the agent held
+// the block of the PROD workspace it had left and was told nothing about the DEV workspace it was now in.
+test("DEV's cluster picture is passed on: the DEV-only list, the list of both, and the switch into a DEV workspace", async () => {
+  const drawn = [{ cluster: "Fund", id: "cl_f", environment: "dev", workspaces: [{ tenant: "vc-ai", name: "VC AI", part: "master", yours: true }, { tenant: "both", name: "Both D", part: "member", code: "its own code", yours: true }] }];
+  const block = { read_first: "THIS WORKSPACE IS PART OF A CLUSTER.", clusters: [{ cluster: "Fund", id: "cl_f", this_workspace: "the master" }] };
+  const core = prodCore();
+  const dev = devConnector({
+    workspaces: [{ tenant: "vc-ai", name: "VC AI", cluster: "Fund: master" }, { tenant: "both", name: "Both D", cluster: "Fund: member, its own code" }],
+    listExtra: { clusters: drawn, clusters_note: "DEV's note" },
+    switchExtra: { cluster: block },
+  });
+  dev.approved = true;
+  const s = sid();
+  await request("atg_pc", core, s);
+  await switchTo(s, { environment: "dev" });
+
+  const devOnly = await switchTo(s, { environment: "dev" });
+  assert.equal(devOnly.ok, true, JSON.stringify(devOnly));
+  assert.deepEqual(devOnly.workspaces.map((w) => [w.tenant, w.cluster]), [["vc-ai", "Fund: master"], ["both", "Fund: member, its own code"]]);
+  assert.deepEqual(devOnly.clusters, drawn);
+  assert.match(devOnly.clusters_note, /ONE solution/);
+
+  await request("atg_pc", core, s);
+  const both = await switchTo(s, {});
+  assert.deepEqual(both.workspaces.filter((w) => w.environment === "dev").map((w) => w.cluster), ["Fund: master", "Fund: member, its own code"]);
+  assert.deepEqual(both.clusters, drawn, "PROD has no cluster here; DEV's are shown as DEV drew them");
+  assert.equal("clusters_unknown" in both, false, "both sides read their clusters");
+
+  const moved = await switchTo(s, { tenant: "vc-ai", environment: "dev" });
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.deepEqual(moved.cluster, block, "the block of the DEV workspace the connection is now in");
+  clearSession(s);
+});
+
+test("a DEV list that could not read its clusters says so here too; a DEV workspace in no cluster adds nothing", async () => {
+  const core = prodCore();
+  const dev = devConnector({ listExtra: { clusters_unknown: "Which of these workspaces belong to one cluster could NOT be read just now." } });
+  dev.approved = true;
+  const s = sid();
+  await request("atg_pu", core, s);
+  await switchTo(s, { environment: "dev" });
+  const devOnly = await switchTo(s, { environment: "dev" });
+  assert.match(devOnly.clusters_unknown, /could NOT be read/);
+  assert.equal("clusters" in devOnly, false);
+  const moved = await switchTo(s, { tenant: "vc-ai", environment: "dev" });
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.equal("cluster" in moved, false);
   clearSession(s);
 });
