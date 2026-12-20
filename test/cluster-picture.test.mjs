@@ -9,16 +9,19 @@
 //   - a member never learns the cluster's other members, and is told there may be some;
 //   - a workspace in no cluster gets nothing added;
 //   - a read that failed says "unknown", never nothing (nothing reads as "in no cluster"), and never fails the answer;
-//   - both sign-ins say it the same way: the person's own list (personal sign-in) and the workspace's own view (a key).
+//     "no block" is said only on proof: Core's own `clusters_read`, never a Core that did not send the picture at all;
+//   - every arrival carries it: the briefing, the solution list, a sign-in with a key, a switch ("already on it" and into
+//     DEV too);
+//   - both sign-ins say it the same way: the person's own list (personal sign-in) and the workspace's own picture (a key).
 //
 // Run: node --test test/cluster-picture.test.mjs
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createHttpServer } from "node:http";
-import { fromList, fromMap, clusterBlock, listPicture, clusterUnknown, KIND_TEXT, CODE_MEANS, CLUSTER_READ_FIRST } from "../src/clusterPicture.js";
+import { fromList, clusterBlock, listPicture, clusterUnknown, KIND_TEXT, CODE_MEANS, CLUSTER_READ_FIRST } from "../src/clusterPicture.js";
 import { _setCoreFetch, deriveServiceSecret } from "../src/grantAuth.js";
 import { seedGrantSession } from "../src/grantSession.js";
-import { setSessionCredentials, clearSession, getCredentials } from "../src/api.js";
+import { setSessionCredentials, clearSession, getCredentials, bindSessionPlatform } from "../src/api.js";
 import { handleToolCall, tools } from "../src/tools.js";
 
 process.env.CORE_MCP_SECRET = "test-master";
@@ -117,7 +120,11 @@ test("a workspace in no cluster has no block; a cluster of other workspaces is n
   assert.equal(clusterBlock(fromList(OWNER_LIST), "solo"), null);
   assert.equal(clusterBlock(fromList([{ tenant: "solo", name: "Solo", role: "owner" }]), "solo"), null);
   assert.equal(clusterBlock(fromList([]), "solo"), null);
-  assert.equal(clusterBlock(fromMap({ workspace: "solo", clusters: [] }), "solo"), null);
+  assert.equal(clusterBlock(fromList([{ tenant: "solo", name: "Solo", clusters: [] }]), "solo"), null);
+  // A tag that is not in Core's shape places nothing (the caller then says "unknown"): never a guessed master or kind.
+  for (const odd of [{ name: "C", role: "master", members: [] }, { id: "c", name: "C", role: "master" }, { id: "c", name: "C", role: "member", copy: true }, { id: "c", name: "C", role: "member", master: { id: "hq" } }, { id: "c", name: "C", role: "owner", members: [] }]) {
+    assert.equal(clusterBlock(fromList([{ tenant: "w", name: "W", clusters: [odd] }]), "w"), null, JSON.stringify(odd));
+  }
 });
 
 test("what Core could not read is said, not left out: a team, more members, a master that is gone", () => {
@@ -133,39 +140,43 @@ test("what Core could not read is said, not left out: a team, more members, a ma
   }];
   const c = clusterBlock(fromList(list), "m").clusters[0];
   assert.match(c.workspaces[0].team, /could not be read/);
+  const long = clusterBlock(fromList([list[0], { ...list[1], team: undefined, team_skipped: true }].map(({ team, ...w }) => (team === undefined ? w : { ...w, team }))), "m").clusters[0];
+  assert.match(long.workspaces[1].team, /not read for this list.*not the same as no team/, "a team line Core left out of a long list is said, not shown as no team");
   assert.match(c.workspaces[1].team, /no live solution in this workspace yet/, "Core's null is said in words");
   assert.match(c.more_members, /12 more members/);
   const orphan = clusterBlock(fromList(list), "orphan").clusters[0];
   assert.match(orphan.workspaces[0].gone, /no longer exists/);
 });
 
-test("the workspace's own view (a key) is said the same way as the person's list", () => {
-  const master = fromMap({
-    workspace: "ti-hq", workspace_name: "Token Israel HQ",
-    clusters: [{
-      id: "cl_ti", name: "Token Israel", role: "master", master: { id: "ti-hq", name: "Token Israel HQ" }, latest: "1.4.0",
-      blocks: [{ id: "ti-desk", name: "Token desk", copy: false, state: null, version: null }, { id: "ti-branch", name: "Branch 7", copy: true, state: "behind", version: "1.3.0" }],
-    }],
-  });
-  const c = clusterBlock(master, "ti-hq").clusters[0];
-  assert.equal(c.this_workspace, "the master");
-  assert.deepEqual(c.workspaces.map((w) => [w.tenant, w.part, !!w.here]), [["ti-hq", "master", true], ["ti-desk", "member", false], ["ti-branch", "member", false]]);
-  assert.equal(c.kind, KIND_TEXT.mixed);
-  assert.equal(c.workspaces[2].release, "behind (1.3.0)");
-  assert.equal("release" in c.workspaces[1], false, "a member with its own code takes no release");
+// The workspace's own picture, as the Builder engine's GET /deploy/cluster gives it: `clusters` in the shape one row of a
+// person's list has.
+const HQ_PICTURE = {
+  ok: true, workspace: "ti-hq", workspace_name: "Token Israel HQ",
+  clusters: [{ id: "cl_ti", name: "Token Israel", role: "master", members: [{ tenant: "ti-desk", name: "Token desk", copy: false }, { tenant: "ti-branch", name: "Branch 7", copy: true }] }],
+};
+const BRANCH_PICTURE = {
+  ok: true, workspace: "ti-branch", workspace_name: "Branch 7",
+  clusters: [{ id: "cl_ti", name: "Token Israel", role: "member", copy: true, master: { tenant: "ti-hq", name: "Token Israel HQ" } }],
+};
+const rowOf = (p) => [{ tenant: p.workspace, name: p.workspace_name, clusters: p.clusters }];
 
-  const member = fromMap({
-    workspace: "ti-branch", workspace_name: "Branch 7",
-    clusters: [{ id: "cl_ti", name: "Token Israel", role: "member", master: { id: "ti-hq", name: "Token Israel HQ" }, blocks: [{ id: "ti-branch", name: "Branch 7", copy: true, state: "current", version: "1.4.0" }] }],
-  });
-  const m = clusterBlock(member, "ti-branch").clusters[0];
+test("the workspace's own picture (a key) is said the same way as the person's list", () => {
+  const c = clusterBlock(fromList(rowOf(HQ_PICTURE)), "ti-hq").clusters[0];
+  assert.equal(c.this_workspace, "the master");
+  assert.deepEqual(c.workspaces.map((w) => [w.tenant, w.name, w.part, !!w.here]), [
+    ["ti-hq", "Token Israel HQ", "master", true], ["ti-desk", "Token desk", "member", false], ["ti-branch", "Branch 7", "member", false],
+  ]);
+  assert.equal(c.kind, KIND_TEXT.mixed);
+
+  const block = clusterBlock(fromList(rowOf(BRANCH_PICTURE)), "ti-branch");
+  const m = block.clusters[0];
   assert.equal(m.this_workspace, "a member (a copy of the master's code)");
   assert.equal(m.kind, KIND_TEXT.one_code);
   assert.match(m.other_members, /not shown to a member/);
-  assert.equal("team_means" in clusterBlock(member, "ti-branch"), false, "a key's view carries no team line, so nothing is said about them");
-  // No workspace is "yours" on a key: every other one comes by name and kind, and the block says to ask.
-  assert.match(clusterBlock(member, "ti-branch").looking_at_the_others, /name and kind only/);
-  assert.doesNotMatch(clusterBlock(member, "ti-branch").looking_at_the_others, /ateam_switch_workspace/);
+  assert.equal("team_means" in block, false, "a key's picture carries no team line, so nothing is said about them");
+  // No other workspace is "yours" on a key: each comes by name and kind, and the block says to ask.
+  assert.match(block.looking_at_the_others, /name and kind only/);
+  assert.doesNotMatch(block.looking_at_the_others, /ateam_switch_workspace/);
 });
 
 test("the list drawn as a hierarchy: a line on each of the person's workspaces, and each cluster once", () => {
@@ -203,7 +214,7 @@ function fakeCore({ list = OWNER_LIST, env = "dev", lastTenant = "ti-hq", gid = 
       out = { ok: true, gid, userId: "u1", email: "p@x.com", name: "P", env, exp: Math.floor(Date.now() / 1000) + 900, lastTenant };
       if (params.tenant) out.workspace = { tenant: params.tenant, allowed: mine.includes(params.tenant) };
     } else if (method === "listWorkspaces") {
-      out = listAnswer || { ok: true, env, current: lastTenant, workspaces: list };
+      out = listAnswer || { ok: true, env, current: lastTenant, workspaces: list, clusters_read: true };
     } else if (method === "workspaceKey") {
       const w = list.find((x) => x.tenant === params.tenant);
       out = w
@@ -309,13 +320,42 @@ test("personal sign-in: a person who holds only a member gets its master and its
 
 test("personal sign-in: clusters Core could not read are 'unknown' in the list and in the block, and the answers still come", async () => {
   const plain = OWNER_LIST.map(({ clusters: _c, team: _t, ...w }) => w);
-  const { s } = await grantSession({ listAnswer: { ok: true, env: "dev", current: "ti-hq", workspaces: plain, clusters_unreadable: true } });
+  const { s } = await grantSession({ listAnswer: { ok: true, env: "dev", current: "ti-hq", workspaces: plain, clusters_read: false } });
   const list = await call("ateam_switch_workspace", {}, s);
   assert.equal(list.ok, true);
   assert.match(list.clusters_unknown, /could NOT be read/);
   const boot = await call("ateam_bootstrap", {}, s);
   assert.match(boot.cluster.unknown, /could NOT be read/);
+  assert.doesNotMatch(boot.cluster.unknown, /does not answer that yet/, "Core answers it; it could not read it just now");
   assert.ok(boot.session, "the briefing itself is intact");
+  clearSession(s);
+});
+
+// Regression (self-check 2026-12-20): a Core without this change sends the plain list. The connector read "no cluster on
+// any row" as "in no cluster" and said nothing, while its own briefing promises a `cluster` block for a cluster workspace:
+// the builder then judged a cluster's master as "a single generalist", as before, now with a false assurance.
+test("personal sign-in: a Core that never sends the picture is 'unknown' everywhere, never 'in no cluster'", async () => {
+  const plain = OWNER_LIST.map(({ clusters: _c, team: _t, ...w }) => w);
+  const { s } = await grantSession({ listAnswer: { ok: true, env: "dev", current: "ti-hq", workspaces: plain } });
+  const list = await call("ateam_switch_workspace", {}, s);
+  assert.equal(list.ok, true);
+  assert.match(list.clusters_unknown, /could NOT be read/);
+  const boot = await call("ateam_bootstrap", {}, s);
+  assert.match(boot.cluster.unknown, /could NOT be read \(this server does not answer that yet\)/);
+  const same = await call("ateam_switch_workspace", { tenant: "ti-hq" }, s);
+  assert.match(same.message, /Already on/);
+  assert.match(same.cluster.unknown, /does not answer that yet/);
+  const moved = await call("ateam_switch_workspace", { tenant: "ti-desk" }, s);
+  assert.equal(moved.ok, true);
+  assert.match(moved.cluster.unknown, /does not answer that yet/);
+  clearSession(s);
+});
+
+test("personal sign-in: a row that names a cluster without placing its workspace in it is 'unknown', never 'in no cluster'", async () => {
+  const odd = [{ tenant: "ti-hq", name: "Token Israel HQ", role: "owner", team: HQ_TEAM, clusters: [{ id: "cl_ti", name: "Token Israel", role: "master" }] }];
+  const { s } = await grantSession({ list: odd });
+  const boot = await call("ateam_bootstrap", {}, s);
+  assert.match(boot.cluster.unknown, /did not place this workspace/);
   clearSession(s);
 });
 
@@ -328,9 +368,10 @@ test("personal sign-in: Core refusing the list is 'unknown' with its reason, nev
   clearSession(s);
 });
 
-// ── A workspace key: the workspace's own view from the Builder engine ───────
+// ── A workspace key: the workspace's own picture from the Builder engine ────
 
 const KEY = `adas_ti-hq_${HEX}`;
+const DESK_KEY = `adas_ti-desk_${HEX}`;
 let api, origin;
 let clusterAnswer;
 const seen = [];
@@ -338,11 +379,26 @@ const seen = [];
 before(async () => {
   api = createHttpServer((req, res) => {
     const path = req.url.split("?")[0];
-    seen.push({ method: req.method, path, key: req.headers["x-api-key"], actor: req.headers["x-adas-actor-id"] || null });
+    const key = req.headers["x-api-key"];
+    seen.push({ method: req.method, path, key, actor: req.headers["x-adas-actor-id"] || null });
     const json = (o, status = 200) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
-    if (path === "/deploy/cluster") return clusterAnswer.status ? json(clusterAnswer.body, clusterAnswer.status) : json(clusterAnswer);
+    if (path === "/deploy/cluster") {
+      const a = typeof clusterAnswer === "function" ? clusterAnswer(key) : clusterAnswer;
+      return a.status ? json(a.body, a.status) : json(a);
+    }
     if (path === "/deploy/solutions") return json({ ok: true, solutions: [{ id: "token-hq", name: "Token HQ" }] });
     if (path.endsWith("/github/status")) return json({ exists: false });
+    // Switching workspace on a key (the Builder engine's /auth/workspaces, Core's listKeyWorkspaces).
+    if (path === "/auth/workspaces/switch") {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        const { tenant } = JSON.parse(body || "{}");
+        if (key === KEY && tenant === "ti-hq") return json({ ok: true, tenant, same: true });
+        return json({ ok: true, tenant, name: "Token desk", api_key: DESK_KEY });
+      });
+      return undefined;
+    }
     return json({ ok: true });
   });
   await new Promise((r) => api.listen(0, "127.0.0.1", r));
@@ -350,31 +406,32 @@ before(async () => {
 });
 after(() => api.close());
 
-const MAP = {
-  ok: true, workspace: "ti-hq", workspace_name: "Token Israel HQ",
-  clusters: [{ id: "cl_ti", name: "Token Israel", role: "master", master: { id: "ti-hq", name: "Token Israel HQ" }, latest: null, blocks: [{ id: "ti-desk", name: "Token desk", copy: false, state: null, version: null }] }],
+const DESK_PICTURE = {
+  ok: true, workspace: "ti-desk", workspace_name: "Token desk",
+  clusters: [{ id: "cl_ti", name: "Token Israel", role: "member", copy: false, master: { tenant: "ti-hq", name: "Token Israel HQ" } }],
 };
+const NO_CLUSTER = { ok: true, workspace: "ti-hq", workspace_name: "Token Israel HQ", clusters: [] };
 const keySession = (s) => { seen.length = 0; setSessionCredentials(s, { tenant: "ti-hq", apiKey: KEY, apiUrl: origin, explicit: true }); };
+const clusterReads = () => seen.filter((r) => r.path === "/deploy/cluster");
 
-test("a workspace key: the first briefing and the solution list carry the workspace's own view of its cluster", async () => {
-  clusterAnswer = MAP;
+test("a workspace key: the first briefing and the solution list carry the workspace's own picture of its cluster", async () => {
+  clusterAnswer = HQ_PICTURE;
   keySession("cl-key-1");
   const boot = await call("ateam_bootstrap", {}, "cl-key-1");
   assert.equal(boot.cluster.clusters[0].this_workspace, "the master");
-  assert.deepEqual(boot.cluster.clusters[0].workspaces.map((w) => w.tenant), ["ti-hq", "ti-desk"]);
-  assert.equal(boot.cluster.clusters[0].kind, KIND_TEXT.own_code);
+  assert.deepEqual(boot.cluster.clusters[0].workspaces.map((w) => w.tenant), ["ti-hq", "ti-desk", "ti-branch"]);
+  assert.equal(boot.cluster.clusters[0].kind, KIND_TEXT.mixed);
   const list = await call("ateam_list_solutions", {}, "cl-key-1");
   assert.equal(list.solutions.length, 1);
   assert.equal(list.cluster.clusters[0].cluster, "Token Israel");
   assert.match(list.note, /exactly ONE solution/, "the one-solution note stays beside it");
-  const reads = seen.filter((r) => r.path === "/deploy/cluster");
-  assert.equal(reads.length, 2, "one read for the briefing (its own solution list adds none) and one for the solution list");
-  assert.ok(reads.every((r) => r.method === "GET" && r.key === KEY));
+  assert.equal(clusterReads().length, 2, "one read for the briefing (its own solution list adds none) and one for the solution list");
+  assert.ok(clusterReads().every((r) => r.method === "GET" && r.key === KEY));
   clearSession("cl-key-1");
 });
 
 test("a workspace key: in no cluster, nothing is added", async () => {
-  clusterAnswer = { ok: true, workspace: "ti-hq", workspace_name: "Token Israel HQ", clusters: [] };
+  clusterAnswer = NO_CLUSTER;
   keySession("cl-key-2");
   assert.equal("cluster" in await call("ateam_bootstrap", {}, "cl-key-2"), false);
   assert.equal("cluster" in await call("ateam_list_solutions", {}, "cl-key-2"), false);
@@ -389,6 +446,10 @@ test("a workspace key: a read that failed is 'unknown' with why, asked once, and
     [{ status: 502, body: { ok: false, code: "CORE_NO_RESULT", error: "Core gave no clear answer" } }, /Core gave no clear answer/],
     [{ ok: true, workspace: "ti-hq" }, /could NOT be read/],
     [{ ok: false, code: "NOT_READ" }, /could NOT be read/],
+    // Regression (self-check 2026-12-20): an answer that names a cluster but does not place this workspace in it composed
+    // to no block, and no block reads as "in no cluster".
+    [{ ok: true, workspace: "ti-hq", clusters: [{ name: "Token Israel", role: "master" }] }, /did not place this workspace/],
+    [{ ok: true, workspace: "ti-hq", clusters: [{ id: "cl_ti", name: "Token Israel", role: "member", blocks: [], error: "release state unreadable" }] }, /did not place this workspace/],
   ];
   for (const [answer, why] of cases) {
     clusterAnswer = answer;
@@ -397,19 +458,64 @@ test("a workspace key: a read that failed is 'unknown' with why, asked once, and
     assert.match(list.cluster.unknown, why, JSON.stringify(answer));
     assert.match(list.cluster.unknown, /Do not conclude it is in none/);
     assert.equal(list.solutions.length, 1, "the solution list is intact");
-    assert.equal(seen.filter((r) => r.path === "/deploy/cluster").length, 1, "a side read is tried once, never re-sent");
+    assert.equal(clusterReads().length, 1, "a side read is tried once, never re-sent");
   }
   clearSession("cl-key-3");
 });
 
-test("no workspace, no question: a session that is not signed in and a master key ask nothing", async () => {
-  clusterAnswer = MAP;
+// Regression (self-check 2026-12-20): these three arrivals carried no block, so a builder that signed in or switched with a
+// key was told nothing about the cluster of the workspace it had just entered.
+test("a workspace key: signing in with a key is an arrival, and carries the block", async () => {
+  clusterAnswer = HQ_PICTURE;
+  seen.length = 0;
+  const out = await call("ateam_auth", { api_key: KEY, url: origin }, "cl-key-auth");
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(out.cluster.clusters[0].this_workspace, "the master");
+  assert.equal(clusterReads().length, 1);
+  clusterAnswer = NO_CLUSTER;
+  const plain = await call("ateam_auth", { api_key: KEY, url: origin }, "cl-key-auth");
+  assert.equal(plain.ok, true);
+  assert.equal("cluster" in plain, false, "in no cluster, the sign-in answers as before");
+  clearSession("cl-key-auth");
+});
+
+test("a workspace key: a switch carries the new workspace's block, read once; 'already on it' carries it too", async () => {
+  clusterAnswer = (key) => (key === DESK_KEY ? DESK_PICTURE : HQ_PICTURE);
+  keySession("cl-key-sw");
+  const same = await call("ateam_switch_workspace", { tenant: "ti-hq" }, "cl-key-sw");
+  assert.match(same.message, /Already on/);
+  assert.equal(same.cluster.clusters[0].this_workspace, "the master");
+  seen.length = 0;
+  const moved = await call("ateam_switch_workspace", { tenant: "ti-desk" }, "cl-key-sw");
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.equal(moved.tenant, "ti-desk");
+  assert.equal(moved.cluster.clusters[0].this_workspace, "a member (its own code)");
+  assert.deepEqual(moved.cluster.clusters[0].workspaces.map((w) => [w.tenant, !!w.here]), [["ti-hq", false], ["ti-desk", true]]);
+  assert.deepEqual(clusterReads().map((r) => r.key), [DESK_KEY], "one read, with the new workspace's key");
+  clearSession("cl-key-sw");
+});
+
+test("the platform's own session signs in before every call: its sign-in reads nothing, its briefing carries the block", async () => {
+  clusterAnswer = HQ_PICTURE;
+  bindSessionPlatform("cl-plat");
+  seen.length = 0;
+  const signedIn = await call("ateam_auth", { api_key: KEY, url: origin }, "cl-plat");
+  assert.equal(signedIn.ok, true, JSON.stringify(signedIn));
+  assert.equal("cluster" in signedIn, false);
+  assert.equal(clusterReads().length, 0);
+  assert.equal((await call("ateam_bootstrap", {}, "cl-plat")).cluster.clusters[0].this_workspace, "the master");
+  clearSession("cl-plat");
+});
+
+test("no workspace, no question; a master key is told the cluster is unknown, and nothing is read for it", async () => {
+  clusterAnswer = HQ_PICTURE;
   seen.length = 0;
   const boot = await call("ateam_bootstrap", {}, "cl-nobody");
   assert.equal("cluster" in boot, false);
   setSessionCredentials("cl-master", { tenant: "ti-hq", apiKey: null, apiUrl: origin, explicit: true, masterKey: "m" });
-  assert.equal("cluster" in await call("ateam_bootstrap", {}, "cl-master"), false);
-  assert.equal(seen.filter((r) => r.path === "/deploy/cluster").length, 0);
+  const master = await call("ateam_bootstrap", {}, "cl-master");
+  assert.match(master.cluster.unknown, /could NOT be read \(a master key is no person's sign-in/);
+  assert.equal(clusterReads().length, 0);
   clearSession("cl-master");
 });
 

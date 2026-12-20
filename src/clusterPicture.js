@@ -10,13 +10,15 @@
  *   3. it can tell which kind each member is: a COPY of the master's code (one code, the master's releases), or a workspace
  *      with ITS OWN code that changes on its own and works with the others through calls and what is shared.
  *
- * WHERE THE FACTS COME FROM. Core decides who sees whom (its storage/workspaceClusters.js viewFor) and which member is a copy
- * (the cluster record's own mark). This file decides nothing: it turns Core's two answers into one shape and writes the words.
+ * WHERE THE FACTS COME FROM. Core decides who sees whom (its storage/workspaceClusters.js viewFor), which member is a copy
+ * (the cluster record's own mark) and the shape (its utils/personWorkspaces.js clusterTag). This file decides nothing: it
+ * turns Core's rows into one view and writes the words.
  *   - A PERSONAL SIGN-IN has the person's own list (Core cp.agent_auth_api listWorkspaces: each workspace with its `clusters`
- *     as that workspace may see them and, in a cluster, a `team` line). fromList reads it.
- *   - A session with NO person-level list (a workspace key, the app's own builder) has the workspace's own view (the Builder
- *     engine's GET /deploy/cluster, Core's getClusterMap). fromMap reads it.
- * Both end in the same `view`, and ONE composer (clusterBlock) writes the block, so the two doors cannot say different things.
+ *     as that workspace may see them and, in a cluster, a `team` line).
+ *   - A session with NO person-level list (a workspace key, the app's own builder) has the workspace's own picture (the
+ *     Builder engine's GET /deploy/cluster, Core's getClusterMap `picture`): the same `clusters`, for that one workspace.
+ * Both are rows of ONE shape, read by ONE reader (fromList; a key's picture is a list of one row) and written by ONE composer
+ * (clusterBlock), so the two doors cannot say different things.
  *
  * THE WALL STAYS WHERE CORE PUT IT. A member's view names its master and never the other members; a workspace the person does
  * not own or administer comes by name and kind only. Nothing here asks for more.
@@ -83,6 +85,7 @@ export function fromList(workspaces) {
       tenant, name: str(w?.name) || str(name) || tenant, yours: !!w,
       ...(w && "team" in w ? { team: w.team ?? null } : {}),
       ...(w?.team_unreadable ? { team_unreadable: true } : {}),
+      ...(w?.team_skipped ? { team_skipped: true } : {}),
     };
   };
   const byId = new Map();
@@ -92,45 +95,23 @@ export function fromList(workspaces) {
   };
   for (const w of list) {
     for (const c of Array.isArray(w.clusters) ? w.clusters : []) {
+      // Only a tag in Core's own shape places a workspace: a master with its members, a member with its master. Anything
+      // else places nothing, and the caller then says "unknown" (never a guessed master or kind).
       if (!c || !c.id) continue;
+      if (c.role === "master" ? !Array.isArray(c.members) : !(c.role === "member" && str(c.master?.tenant))) continue;
       const s = slot(c);
       if (c.role === "master") {
         s.master = person(w.tenant, w.name);
         s.complete = true;
         if (Number.isInteger(c.more_members) && c.more_members > 0) s.more_members = c.more_members;
-        for (const m of Array.isArray(c.members) ? c.members : []) s.members.set(m.tenant, { ...person(m.tenant, m.name), copy: m.copy === true });
+        for (const m of c.members) s.members.set(m.tenant, { ...person(m.tenant, m.name), copy: m.copy === true });
       } else {
-        if (!s.master && c.master?.tenant) s.master = { ...person(c.master.tenant, c.master.name), ...(c.master.gone ? { gone: true } : {}) };
+        if (!s.master) s.master = { ...person(c.master.tenant, c.master.name), ...(c.master.gone ? { gone: true } : {}) };
         if (!s.members.has(w.tenant)) s.members.set(w.tenant, { ...person(w.tenant, w.name), copy: c.copy === true });
       }
     }
   }
   return [...byId.values()].map((s) => ({ ...s, members: [...s.members.values()] }));
-}
-
-/**
- * The clusters of ONE workspace, from its own view (the Builder engine's GET /deploy/cluster) (pure).
- * @param {{ workspace?: string, workspace_name?: string|null, clusters?: object[] }} map
- */
-export function fromMap(map) {
-  const self = map?.workspace;
-  const out = [];
-  for (const c of Array.isArray(map?.clusters) ? map.clusters : []) {
-    if (!c || !c.id) continue;
-    const isMaster = c.role === "master";
-    const members = (Array.isArray(c.blocks) ? c.blocks : []).map((b) => ({
-      tenant: b.id, name: str(b.name) || b.id, copy: b.copy === true,
-      ...(b.copy === true && str(b.state) ? { release: str(b.version) ? `${b.state} (${b.version})` : b.state } : {}),
-    }));
-    out.push({
-      id: c.id, name: str(c.name) || c.id,
-      master: isMaster
-        ? { tenant: self, name: str(map.workspace_name) || self }
-        : { tenant: c.master?.id, name: str(c.master?.name) || c.master?.id, ...(c.master?.gone ? { gone: true } : {}) },
-      members, complete: isMaster,
-    });
-  }
-  return out;
 }
 
 function kindOf(members) {
@@ -144,6 +125,7 @@ const personFields = (p) => ({
   ...(p.yours ? { yours: true } : {}),
   ...("team" in p ? { team: p.team || NO_LIVE_TEAM } : {}),
   ...(p.team_unreadable ? { team: "could not be read just now (not the same as no team)" } : {}),
+  ...(p.team_skipped ? { team: "not read for this list, which is long (not the same as no team): open that workspace to see it" } : {}),
 });
 const NO_LIVE_TEAM = "no live solution in this workspace yet (a build that waits to go live is not shown here)";
 
@@ -165,7 +147,6 @@ function describe(view, here, { brief = false } = {}) {
       tenant: m.tenant, name: m.name, part: "member",
       ...(m.tenant === here ? { here: true } : {}),
       code: m.copy ? CODE_COPY : CODE_OWN,
-      ...(!brief && m.release ? { release: m.release } : {}),
       ...fields(m),
     })),
   ];
@@ -181,7 +162,7 @@ function describe(view, here, { brief = false } = {}) {
 
 /**
  * The `cluster` block for a session in workspace `here`, or null when it is in no cluster.
- * @param {object[]} views fromList's or fromMap's
+ * @param {object[]} views fromList's
  * @param {string} here the session's workspace
  */
 export function clusterBlock(views, here) {
