@@ -57,6 +57,7 @@ export const KIND_TEXT = Object.freeze({
     "MIXED: some members are copies of the master's code and some have their own. Each workspace line says which.",
 });
 
+const TEAM_LINES = "Each `team` is the agents LIVE in that workspace now. For more than the names, open that workspace.";
 const HOW = `How a cluster works and what a solution can do across one: ateam_design_advisor (capability ${CLUSTER_CAPABILITY}).`;
 const LOOK_YOURS = "A workspace marked yours can be opened with ateam_switch_workspace (ask the user first; it moves every chat of this connection).";
 const NOT_YOURS = "A workspace not marked yours comes by name and kind only: ask the user what it does before you assume.";
@@ -136,11 +137,13 @@ function kindOf(members) {
   return copies === members.length ? "one_code" : copies === 0 ? "own_code" : "mixed";
 }
 
+// `team` is what is LIVE in that workspace (Core reads its live solution): a build still waiting to go live is not in it.
 const personFields = (p) => ({
   ...(p.yours ? { yours: true } : {}),
-  ...("team" in p ? { team: p.team } : {}),
+  ...("team" in p ? { team: p.team || NO_LIVE_TEAM } : {}),
   ...(p.team_unreadable ? { team: "could not be read just now (not the same as no team)" } : {}),
 });
+const NO_LIVE_TEAM = "no live solution in this workspace yet (a build that waits to go live is not shown here)";
 
 /**
  * One cluster as the block and the list show it: its workspaces, master first, each with its part and kind.
@@ -189,6 +192,7 @@ export function clusterBlock(views, here) {
   const others = clusters.flatMap((c) => c.workspaces).filter((w) => !w.here);
   return {
     read_first: CLUSTER_READ_FIRST,
+    ...(clusters.some((c) => c.workspaces.some((w) => "team" in w)) ? { team_lines: TEAM_LINES } : {}),
     clusters,
     looking_at_the_others: [
       ...(others.some((w) => w.yours) ? [LOOK_YOURS] : []),

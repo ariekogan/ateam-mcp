@@ -60,6 +60,7 @@ const MEMBER_ONLY_LIST = [
 test("the master's block holds the whole cluster: every member, its kind, and the teams the person may read", () => {
   const block = clusterBlock(fromList(OWNER_LIST), "ti-hq");
   assert.equal(block.read_first, CLUSTER_READ_FIRST);
+  assert.match(block.team_lines, /LIVE in that workspace/);
   assert.equal(block.clusters.length, 1);
   const c = block.clusters[0];
   assert.equal(c.cluster, "Token Israel");
@@ -125,7 +126,7 @@ test("what Core could not read is said, not left out: a team, more members, a ma
   }];
   const c = clusterBlock(fromList(list), "m").clusters[0];
   assert.match(c.workspaces[0].team, /could not be read/);
-  assert.equal(c.workspaces[1].team, null, "null is Core's 'no solution there yet', and stays");
+  assert.match(c.workspaces[1].team, /no live solution in this workspace yet/, "Core's null is said in words");
   assert.match(c.more_members, /12 more members/);
   const orphan = clusterBlock(fromList(list), "orphan").clusters[0];
   assert.match(orphan.workspaces[0].gone, /no longer exists/);
@@ -154,6 +155,7 @@ test("the workspace's own view (a key) is said the same way as the person's list
   assert.equal(m.this_workspace, "a member (a copy of the master's code)");
   assert.equal(m.kind, KIND_TEXT.one_code);
   assert.match(m.other_members, /not shown to a member/);
+  assert.equal("team_lines" in clusterBlock(member, "ti-branch"), false, "a key's view carries no team line, so nothing is said about them");
   // No workspace is "yours" on a key: every other one comes by name and kind, and the block says to ask.
   assert.match(clusterBlock(member, "ti-branch").looking_at_the_others, /name and kind only/);
   assert.doesNotMatch(clusterBlock(member, "ti-branch").looking_at_the_others, /ateam_switch_workspace/);
