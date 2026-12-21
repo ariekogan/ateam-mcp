@@ -1849,6 +1849,10 @@ export const tools = [
           type: "string",
           description: "Tenant (workspace) name, e.g. acme. Leave it out with api_key: the key names its own workspace (ateam_auth asks the API when the key does not spell it out). REQUIRED with master_key.",
         },
+        person_ticket: {
+          type: "string",
+          description: "A-Team's own platform proxy only (refused on any other session): the person ticket of the job it runs for, with api_key.",
+        },
         url: {
           type: "string",
           description:
@@ -6778,7 +6782,7 @@ export const handlers = {
     };
   },
 
-  ateam_auth: async ({ api_key, master_key, tenant, url, confirm_prod, environment }, sessionId) => {
+  ateam_auth: async ({ api_key, master_key, tenant, url, confirm_prod, environment, person_ticket }, sessionId) => {
     // A personal sign-in session never takes a key: its workspaces come from the person's approval.
     if (grantOfSession(sessionId)) {
       // A client that froze its tool list before ateam_switch_workspace existed (ChatGPT's developer-mode app keeps the
@@ -6796,7 +6800,22 @@ export const handlers = {
     // signed in AFRESH: nothing the previous tenant left — url, master key,
     // actor, context — reaches this one. First, before anything below reads the
     // record. See resetPlatformSession.
-    resetPlatformSession(sessionId);
+    const platformSession = resetPlatformSession(sessionId);
+
+    // THE JOB'S PERSON (Core issue 825). Core's platform proxy signs a tenant in with its key AND the person ticket of the app job
+    // it runs for, so the key speaks for that owner or admin, as a key they made would. Only on the platform's own session, only
+    // with a key; a ticket Core does not accept refuses the sign-in below (never the key alone instead). Never echoed.
+    if (person_ticket !== undefined && person_ticket !== null) {
+      if (!platformSession) {
+        return { ok: false, message: "person_ticket is taken only on the A-Team platform's own session. Nothing was signed in." };
+      }
+      if (master_key || !api_key) {
+        return { ok: false, message: "person_ticket goes with an api_key only. Nothing was signed in." };
+      }
+      if (typeof person_ticket !== "string" || !/^apt_[A-Za-z0-9_-]{20,100}$/.test(person_ticket)) {
+        return { ok: false, message: "person_ticket is not a person ticket. Nothing was signed in." };
+      }
+    }
 
     // Master key mode: cross-tenant auth using shared secret
     if (master_key) {
@@ -6909,7 +6928,7 @@ export const handlers = {
     // A refused key leaves the session exactly as it was (api.js beginSignIn):
     // it stayed on the refused key, and its opening said it was signed in.
     const refused = beginSignIn(sessionId);
-    setSessionCredentials(sessionId, { tenant: resolvedTenant, apiKey: api_key, apiUrl, explicit: true });
+    setSessionCredentials(sessionId, { tenant: resolvedTenant, apiKey: api_key, apiUrl, explicit: true, personTicket: person_ticket || null });
     // Verify the key works by listing solutions
     try {
       const result = await get("/deploy/solutions", sessionId);

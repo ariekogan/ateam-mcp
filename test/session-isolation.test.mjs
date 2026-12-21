@@ -75,6 +75,7 @@ const record = (req) => ({
   tenant: req.headers["x-adas-tenant"] || null,
   platform: "x-adas-token" in req.headers,
   actor: req.headers["x-adas-actor-id"] || null,
+  ticket: req.headers["x-adas-person-ticket"] || null,
 });
 function fakeHost(log) {
   const srv = http.createServer(async (req, res) => {
@@ -745,6 +746,54 @@ for (const path of ["/mcp", "/"]) {
   const offenders = packed.filter((f) => TOKEN_CACHE.test(code(f)));
   check(`no packaged file keeps a token cache or injects a token (found in: ${offenders.join(", ") || "none"})`,
     offenders.length === 0);
+}
+
+// ─── 6. The job's person on a platform session (Core issue 825) ─────────────
+// Core's platform proxy signs a tenant in with its key AND the person ticket of the app job it runs for (an owner or admin), so
+// the key speaks for that person, as a key they made would. Only on the platform's own session, only with a key; the ticket is
+// this sign-in's alone (the next tenant's sign-in never carries it); a ticket Core refuses leaves nobody signed in; never echoed.
+console.log("the job's person: a platform sign-in with a person ticket");
+{
+  const T1 = `apt_${"p".repeat(43)}`;
+  const T2 = `apt_${"q".repeat(43)}`;
+  const S = (await mcp("POST", { headers: platform(), body: INIT })).sid;
+  reset();
+  const r1 = await call(S, "ateam_auth", { api_key: KEY_A, person_ticket: T1 });
+  check("ateam_auth with the key and a person ticket → ok", succeeded(r1));
+  check("the sign-in's own check carried the ticket beside the key", seen.length > 0 && seen.every((c) => c.key === KEY_A && c.ticket === T1));
+  check("the answer never echoes the ticket", !r1.text.includes(T1));
+  {
+    const a = await listAs(S);
+    check("every later call carries the key and that ticket", a.ok && onlyKey(a.calls, KEY_A, "tenanta") && a.calls.every((c) => c.ticket === T1));
+  }
+  reset();
+  check("another tenant signs in with its key alone → ok", succeeded(await call(S, "ateam_auth", { api_key: KEY_B })));
+  {
+    const b = await listAs(S);
+    check("…and its calls carry no ticket of the last person", b.ok && onlyKey(b.calls, KEY_B, "tenantb") && b.calls.every((c) => c.ticket === null));
+  }
+  reset();
+  check("the same tenant with another person's ticket → ok", succeeded(await call(S, "ateam_auth", { api_key: KEY_A, person_ticket: T2 })));
+  {
+    const a = await listAs(S);
+    check("…and its calls carry that ticket only", a.ok && a.calls.every((c) => c.ticket === T2));
+  }
+  // Core refuses the ticket (a demotion): the sign-in fails, and nobody is left signed in.
+  answers.set("/deploy/solutions", { status: 401, body: { ok: false, code: "PERSON_TICKET_REFUSED", reason: "NOT_YOUR_WORKSPACE", error: "The person this job runs for is not an owner or admin" } });
+  try {
+    check("a ticket Core refuses fails the sign-in", !succeeded(await call(S, "ateam_auth", { api_key: KEY_A, person_ticket: T1 })));
+  } finally { answers.delete("/deploy/solutions"); }
+  check("…and nobody is left signed in (never the key alone instead)", await refusedAtTheGate(S));
+  // Only on the platform's own session, only with a key, only a ticket's shape.
+  check("a malformed ticket is refused", !succeeded(await call(S, "ateam_auth", { api_key: KEY_A, person_ticket: "not-a-ticket" })));
+  check("a ticket with a master key is refused", !succeeded(await call(S, "ateam_auth", { master_key: "made-up-master-key", tenant: "tenanta", person_ticket: T1 })));
+  reset();
+  const onBearer = await mcp("POST", {
+    headers: { ...sid(SID_A), ...bearer(BEARER_A) },
+    body: { jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name: "ateam_auth", arguments: { api_key: BEARER_A, person_ticket: T1 } } },
+  });
+  check("a bearer's session may not bring a person ticket", !succeeded(onBearer) && /platform's own session/.test(onBearer.text));
+  check("…and nothing went out with it", seen.every((c) => c.ticket === null));
 }
 
 // ─── done ────────────────────────────────────────────────────────────────────
