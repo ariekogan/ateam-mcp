@@ -517,7 +517,7 @@ export function servedBy(sessionId) {
  * Set explicit=true when called from ateam_auth (not from seedCredentials).
  * Set masterKey for cross-tenant master mode (uses shared secret auth).
  */
-export function setSessionCredentials(sessionId, { tenant, apiKey, apiUrl, explicit = false, masterKey = null }) {
+export function setSessionCredentials(sessionId, { tenant, apiKey, apiUrl, explicit = false, masterKey = null, personTicket = null }) {
   let resolvedTenant = tenant;
   if (!resolvedTenant && apiKey) {
     const parsed = parseApiKey(apiKey);
@@ -566,6 +566,9 @@ export function setSessionCredentials(sessionId, { tenant, apiKey, apiUrl, expli
     apiUrl: apiUrl || existing?.apiUrl || null,
     authExplicit: explicit || existing?.authExplicit || false,
     masterKey: masterKey || existing?.masterKey || null,
+    // The person ticket Core's platform proxy signed this platform session in with (ateam_auth `person_ticket`; Core issue 825):
+    // this sign-in's own, never carried over from the record before it.
+    personTicket: personTicket || null,
     lastActivity: Date.now(),
     // The context (active solution, last skill, bound actor) carries over: on a
     // bearer's session this is one user signing in again (4dc8f17). It stays
@@ -1298,7 +1301,9 @@ function headers(sessionId, { withoutActor = false } = {}) {
   // Builder act as the signed-in owner/admin, not as whoever minted the key. The key is still the
   // credential; a ticket Core does not accept is refused there, never downgraded to the key.
   const grant = apiKey ? sessionGrants.get(sessionId) : null;
-  const ticket = grant ? ticketFor(grant.gid, tenant, apiKey) : null;
+  // Core's platform proxy (ateam-proxy-mcp) signs its platform session in with the person ticket of the job it runs for (Core
+  // issue 825: the app's own builder acts for the owner or admin using it, as a key they made would). Sent the same way.
+  const ticket = grant ? ticketFor(grant.gid, tenant, apiKey) : (apiKey && session?.personTicket) || null;
   if (ticket) h["X-ADAS-PERSON-TICKET"] = ticket;
   // The acting actor rides with the tenant on EVERY call — see touchSession.
   // The tenant says WHICH account; the actor says WHO, and per-job reads need
