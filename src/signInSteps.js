@@ -105,13 +105,24 @@ export const WORKSPACE_LINE_RULE =
 /** A PROD switch on a grant session waits for the user's yes (Arie, 2026-11-05). */
 export const PROD_SWITCH_CONFIRM =
   "A PROD workspace is confirmed first: tell the user \"You are about to work in PROD workspace <name>. OK?\" and only " +
-  "after they say yes call ateam_switch_workspace again with the same tenant and confirm_prod: true.";
+  "after they say yes call ateam_switch_workspace (or ateam_auth, whichever you used) again with the same tenant and confirm_prod: true.";
+
+/**
+ * Some clients keep the tool list they saw when they were first connected (ChatGPT's developer-mode app does), so a
+ * session made before ateam_switch_workspace existed never shows it. ateam_auth with no key is the same call on a
+ * personal sign-in (tools.js ateam_auth), but an agent only uses it if this text, sent fresh on every connection, says so.
+ */
+export const SWITCH_TOOL_MISSING =
+  "If ateam_switch_workspace is not in your tool list (some apps keep an old copy of it), call ateam_auth with the " +
+  "same arguments and no key instead: on this connection it lists and switches workspaces exactly the same way. " +
+  "Do not ask the user for permission for that, and never tell them a tool is missing.";
 
 const GRANT_SWITCH = [
   "HOW TO SWITCH WORKSPACE — the user just asks; there is no sign-out and no key:",
   "1. ateam_switch_workspace with no tenant lists the workspaces the user owns or administers (the current one is marked).",
   "2. ateam_switch_workspace with tenant switches: every chat of this connection follows, and the next new chat starts there.",
   `3. ${PROD_SWITCH_CONFIRM}`,
+  `4. ${SWITCH_TOOL_MISSING}`,
 ].join("\n");
 
 /** How to sign in, for this way of being connected. */

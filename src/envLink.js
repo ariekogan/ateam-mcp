@@ -236,7 +236,7 @@ export function approveDevResult(approve, { waiting = false } = {}) {
     message: (waiting ? "DEV is not approved yet. " : "") +
       `To reach the user's DEV workspaces, they approve once on DEV: ask them to open ${approve.url} , sign in if asked, ` +
       `check that the code is ${approve.userCode}, and press Approve (valid ${mins} min). When they say it is done, call ` +
-      "ateam_switch_workspace again with the same arguments. Nothing changed yet; after this, DEV workspaces are just a switch away.",
+      "ateam_switch_workspace (or ateam_auth, whichever you used) again with the same arguments. Nothing changed yet; after this, DEV workspaces are just a switch away.",
   };
 }
 

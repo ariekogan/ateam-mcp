@@ -191,6 +191,34 @@ test("ateam_auth takes no key on a personal sign-in session, and no override is 
   clearSession(s);
 });
 
+test("a client whose saved tool list has no ateam_switch_workspace is told to use ateam_auth, and ateam_auth lists and switches the same", async () => {
+  // ChatGPT's developer-mode app keeps the tool list it saw when it was made (2026-12-22: it told Arie the switch
+  // tool was "missing"). The text a session is sent fresh on every connection must name the fallback.
+  const { SWITCH_TOOL_MISSING, sessionOpening, connectSteps, switchSteps } = await import("../src/signInSteps.js");
+  for (const text of [
+    sessionOpening({ audience: "grant", signedIn: false }),
+    sessionOpening({ audience: "grant", signedIn: true, tenant: "home", environment: "prod" }),
+    connectSteps({ audience: "grant" }),
+    switchSteps({ audience: "grant" }),
+  ]) assert.ok(text.includes(SWITCH_TOOL_MISSING), text);
+  assert.match(SWITCH_TOOL_MISSING, /ateam_auth with the same arguments and no key/);
+
+  fakeCore({ lastTenant: "home", gid: "g-old" });
+  const s = sid();
+  await seedGrantSession({ auth: { token: "atg_old", extra: { grant: "g-old", env: "prod", lastTenant: "home" } } }, s);
+  const list = JSON.parse((await handleToolCall("ateam_auth", {}, s)).content[0].text);
+  assert.equal(list.ok, true, JSON.stringify(list));
+  assert.match(JSON.stringify(list), /Other Co/, "ateam_auth with no key did not list the workspaces");
+  const ask = JSON.parse((await handleToolCall("ateam_auth", { tenant: "other" }, s)).content[0].text);
+  assert.equal(ask.code, "CONFIRM_PROD");
+  assert.match(ask.message, /ateam_auth, whichever you used/);
+  assert.equal(getCredentials(s).tenant, "home");
+  const yes = JSON.parse((await handleToolCall("ateam_auth", { tenant: "other", confirm_prod: true }, s)).content[0].text);
+  assert.equal(yes.workspace, "Workspace: Other Co (prod)", JSON.stringify(yes));
+  assert.equal(getCredentials(s).tenant, "other");
+  clearSession(s);
+});
+
 test("when the person is no longer owner or admin, the key is dropped at the next check", async () => {
   const mine = ["home", "other"];
   fakeCore({ lastTenant: "home", gid: "g-drop", workspaces: mine });
