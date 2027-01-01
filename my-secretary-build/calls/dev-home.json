@@ -1,0 +1,61 @@
+[
+ {
+  "name": "patch-dry",
+  "tool": "ateam_patch",
+  "args": {
+   "solution_id": "my-secretary",
+   "target": "solution",
+   "updates": {
+    "ui_plugins_update": [
+     {
+      "id": "mcp:secretary-mcp:secretary",
+      "name": "My Secretary",
+      "placement": "featured",
+      "surface": {
+       "type": "fullscreen",
+       "home": true
+      }
+     }
+    ]
+   },
+   "dry_run": true
+  }
+ },
+ {
+  "name": "patch",
+  "tool": "ateam_patch",
+  "args": {
+   "solution_id": "my-secretary",
+   "target": "solution",
+   "updates": {
+    "ui_plugins_update": [
+     {
+      "id": "mcp:secretary-mcp:secretary",
+      "name": "My Secretary",
+      "placement": "featured",
+      "surface": {
+       "type": "fullscreen",
+       "home": true
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "solution-after",
+  "tool": "ateam_get_solution",
+  "args": {
+   "solution_id": "my-secretary",
+   "view": "definition"
+  }
+ },
+ {
+  "name": "health",
+  "tool": "ateam_get_solution",
+  "args": {
+   "solution_id": "my-secretary",
+   "view": "connectors_health"
+  }
+ }
+]
