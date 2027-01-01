@@ -53,7 +53,9 @@ export function createGoogle({ accounts, now = Date.now }) {
     const headers = head.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/).map((l) => ({ name: l.slice(0, l.indexOf(":")), value: l.slice(l.indexOf(":") + 1).trim() }));
     let body = rest.join("\n\n");
     if (/base64/i.test(headers.find((h) => lower(h.name) === "content-transfer-encoding")?.value || "")) body = Buffer.from(body, "base64").toString("utf8");
-    const m = add(box, { headers: [...headers, { name: "Message-ID", value: `<${crypto.randomUUID()}@mail.test>` }], body, thread, labels: ["SENT"] });
+    // Like Gmail: a sent message always carries a Date.
+    const dated = headers.some((h) => /^date$/i.test(h.name)) ? headers : [...headers, { name: "Date", value: new Date(now()).toUTCString() }];
+    const m = add(box, { headers: [...dated, { name: "Message-ID", value: `<${crypto.randomUUID()}@mail.test>` }], body, thread, labels: ["SENT"] });
     outbox.push({ at: new Date(now()).toISOString(), account: box.account, id: m.id, threadId: m.threadId, to: header(m, "To"), cc: header(m, "Cc"), bcc: header(m, "Bcc"), subject: header(m, "Subject"), body });
     return json(200, { id: m.id, threadId: m.threadId, labelIds: m.labels });
   }

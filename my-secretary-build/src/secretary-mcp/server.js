@@ -132,9 +132,16 @@ async function wentOut(ctx, d, sinceMs) {
     const t = await mcpCall("gmail.thread", { thread_id: m.threadId, _adas_actor: ctx.actorId });
     if (!Array.isArray(t?.messages)) return null;
     const head = flat(d.text).slice(0, 120), to = String(d.email || "").toLowerCase();
-    return t.messages.some((x) => (x.labelIds || []).includes("SENT") && head && to && flat(x.snippet).startsWith(flat(x.snippet).length < head.length ? head.slice(0, flat(x.snippet).length) : head)
-      && flat(x.snippet).length >= Math.min(40, head.length) && String(x.to || "").toLowerCase().includes(to)
-      && Date.parse(x.date) >= sinceMs - 120e3);
+    if (!head || !to) return null;
+    // Sent messages with this reply's own text, to its own address.
+    const mine = t.messages.filter((x) => {
+      const sn = flat(x.snippet);
+      return (x.labelIds || []).includes("SENT") && sn.length >= Math.min(40, head.length)
+        && head.startsWith(sn.slice(0, head.length)) && sn.startsWith(head.slice(0, sn.length)) && String(x.to || "").toLowerCase().includes(to);
+    });
+    if (mine.some((x) => Date.parse(x.date) >= sinceMs - 120e3)) return true;
+    if (mine.some((x) => Number.isNaN(Date.parse(x.date)))) return null; // cannot tell: never send blind
+    return false;
   } catch { return null; }
 }
 const CUT_OFF_MS = 10 * 60e3; // longer than any send takes, retries included
