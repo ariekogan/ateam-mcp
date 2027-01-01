@@ -1,0 +1,9 @@
+[
+ {"name":"connectors-health","tool":"ateam_get_solution","args":{"solution_id":"my-secretary","view":"connectors_health"}},
+ {"name":"redeploy","tool":"ateam_redeploy","args":{"solution_id":"my-secretary"}},
+ {"name":"connectors-health-after","tool":"ateam_get_solution","args":{"solution_id":"my-secretary","view":"connectors_health"}},
+ {"name":"logs","tool":"ateam_connector_logs","args":{"solution_id":"my-secretary","connector_id":"secretary-mcp","limit":80}},
+ {"name":"test-settings","tool":"ateam_test_connector","args":{"solution_id":"my-secretary","connector_id":"secretary-mcp","tool":"ui.listPlugins","args":{}}},
+ {"name":"widgets","tool":"ateam_get_widget_catalog","args":{"solution_id":"my-secretary"}},
+ {"name":"health","tool":"ateam_get_solution","args":{"solution_id":"my-secretary","view":"health"}}
+]
