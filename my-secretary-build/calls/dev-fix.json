@@ -1,0 +1,30 @@
+[
+ {
+  "name": "versions-before",
+  "tool": "ateam_versions",
+  "args": {
+   "solution_id": "my-secretary"
+  }
+ },
+ {
+  "name": "upload-secretary-mcp",
+  "tool": "ateam_upload_connector",
+  "argsFile": "args/fix-upload-secretary-mcp.json",
+  "args": {}
+ },
+ {
+  "name": "health",
+  "tool": "ateam_get_solution",
+  "args": {
+   "solution_id": "my-secretary",
+   "view": "connectors_health"
+  }
+ },
+ {
+  "name": "versions-after",
+  "tool": "ateam_versions",
+  "args": {
+   "solution_id": "my-secretary"
+  }
+ }
+]
