@@ -63,7 +63,7 @@ SOLUTION = {
     "skills": [{"id": "secretary", "name": "My Secretary", "role": "gateway", "description": SKILLS[0]["description"], "connectors": ["secretary-mcp", "gmail-mcp"]},
                {"id": "mail-handler", "name": "Client mail handler", "role": "worker", "description": SKILLS[1]["description"], "connectors": ["secretary-mcp", "gmail-mcp", "cloud-docs"]}],
     "grants": [], "handoffs": [], "routing": {},
-    "ui_plugins": [{"id": "mcp:secretary-mcp:secretary", "name": "My Secretary", "home": True, "placement": "featured", "surface": {"type": "fullscreen"}}],
+    "ui_plugins": [{"id": "mcp:secretary-mcp:secretary", "name": "My Secretary", "placement": "featured", "surface": {"type": "fullscreen", "home": True}}],
     "platform_connectors": [{"id": "secretary-mcp", "description": "The secretary's own store and page", "required": True, "used_by": ["secretary", "mail-handler"], "source": "solution"},
                             {"id": "gmail-mcp", "description": "Each user's own Gmail", "required": True, "used_by": ["secretary", "mail-handler"]},
                             {"id": "cloud-docs", "description": "Each user's own Google Drive", "required": True, "used_by": ["mail-handler"]}],
