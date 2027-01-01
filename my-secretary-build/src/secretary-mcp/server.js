@@ -122,28 +122,43 @@ async function replyAsUser(ctx, messageId, body, to) {
   }
 }
 
-// How many sent messages the owner's Gmail holds in the conversation of one mail, or -1 when it cannot be read. A send that was cut
-// off is judged by this: one more than when it started means it went out.
-async function sentInThread(ctx, messageId) {
+// Did THIS reply go out after `sinceMs`? true / false, or null when Gmail cannot be read now. It looks in the conversation of the mail
+// for a sent message that starts with the reply's own text (another reply in the same conversation is not this one).
+const flat = (t) => String(t || "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim().toLowerCase();
+async function wentOut(ctx, d, sinceMs) {
   try {
-    const m = await mcpCall("gmail.read", { id: messageId, _adas_actor: ctx.actorId });
-    if (!m || !m.threadId) return -1;
+    const m = await mcpCall("gmail.read", { id: d.message_id, _adas_actor: ctx.actorId });
+    if (!m || !m.threadId) return null;
     const t = await mcpCall("gmail.thread", { thread_id: m.threadId, _adas_actor: ctx.actorId });
-    return Array.isArray(t?.messages) ? t.messages.filter((x) => (x.labelIds || []).includes("SENT")).length : -1;
-  } catch { return -1; }
+    if (!Array.isArray(t?.messages)) return null;
+    const head = flat(d.text).slice(0, 40);
+    return t.messages.some((x) => (x.labelIds || []).includes("SENT") && head && flat(x.snippet).startsWith(head)
+      && !(Date.parse(x.date) < sinceMs - 120e3));
+  } catch { return null; }
 }
-const CUT_OFF_MS = 3 * 60e3;
-// A send that never finished (Maya's part restarted in the middle) does not vanish: after a few minutes it is checked in Gmail. It went
-// out: it is marked sent. It did not, or Gmail cannot tell: it waits again, and its card says the last send was cut off.
+const CUT_OFF_MS = 10 * 60e3; // longer than any send takes, retries included
+// A send that never finished (Maya's part restarted in the middle) does not vanish: after a while it is checked in Gmail. It went out:
+// it is marked sent. It did not, or Gmail cannot tell now: it waits again, and its card says the last send was cut off.
 async function reviveCutOff(ctx) {
-  const rows = await query(ctx, "SELECT id, message_id, status FROM drafts WHERE status LIKE 'sending:%'");
+  const rows = await query(ctx, "SELECT * FROM drafts WHERE status LIKE 'sending:%'");
   for (const d of rows) {
-    const [, at, before] = d.status.split(":");
-    if (Date.now() - Number(at) < CUT_OFF_MS) continue;
-    const now_ = await sentInThread(ctx, d.message_id);
-    if (Number(before) >= 0 && now_ > Number(before)) await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status=?", [now(), d.id, d.status]);
-    else await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=? AND status=?", [`cut off #${before}`, d.id, d.status]);
+    const at = Number(d.status.split(":")[1]);
+    if (Date.now() - at < CUT_OFF_MS) continue;
+    if (await wentOut(ctx, d, at)) await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status=?", [now(), d.id, d.status]);
+    else await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=? AND status=?", [`cut off @${at}`, d.id, d.status]);
   }
+}
+// Before a new send or change of a reply whose last send was cut off: it must be known that it did not go out.
+async function checkCutOff(ctx, d) {
+  const cut = /^cut off @(\d+)/.exec(d.reason || "");
+  if (!cut) return null;
+  const w = await wentOut(ctx, d, Number(cut[1]));
+  if (w === true) {
+    await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status='waiting'", [now(), d.id]);
+    return { ok: true, sent: d.id, to: d.email, note: "it had already gone out the first time" };
+  }
+  if (w === null) return { ok: false, error: "the send was cut off and Gmail cannot be checked right now; look in Gmail's Sent before you send again" };
+  return null;
 }
 
 const SETTING_KEYS = ["assistant_name", "language", "send_mode", "signature", "owner_name", "business", "setup_done"];
@@ -310,15 +325,9 @@ const tools = {
       const [d] = await query(ctx, "SELECT * FROM drafts WHERE id=?", [draft_id.toUpperCase()]);
       if (!d) return { ok: false, error: "no draft " + draft_id };
       if (d.status !== "waiting") return { ok: false, error: `draft ${d.id} is ${d.status}, not waiting` };
-      // After a cut-off send: if Gmail now holds one more sent message in that conversation, it went out then; do not send it twice.
-      const cut = /^cut off #(-?\d+)/.exec(d.reason || "");
-      const before = await sentInThread(ctx, d.message_id);
-      if (cut && Number(cut[1]) >= 0 && before > Number(cut[1])) {
-        await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status='waiting'", [now(), d.id]);
-        return { ok: true, sent: d.id, to: d.email, note: "it had already gone out the first time" };
-      }
+      const done = await checkCutOff(ctx, d); if (done) return done;
       // One send per draft, also for two presses at the same moment: only the call that moves it from waiting to its own mark sends.
-      const mark = `sending:${Date.now()}:${cut ? cut[1] : before}:${randomUUID()}`;
+      const mark = `sending:${Date.now()}:${randomUUID()}`;
       await exec(ctx, "UPDATE drafts SET status=? WHERE id=? AND status='waiting'", [mark, d.id]);
       const [mine] = await query(ctx, "SELECT status FROM drafts WHERE id=?", [d.id]);
       if (!mine || mine.status !== mark) return { ok: false, error: `draft ${d.id} is already being sent` };
@@ -326,7 +335,7 @@ const tools = {
       if (!r.sent) {
         // No clear answer (a time-out, a lost connection) may still have gone out: it waits as cut off, checked in Gmail before a new send.
         const unsure = /time|abort|network|socket|econn|no_answer|reset|503|502/i.test(r.reason);
-        const why = unsure ? `cut off #${mark.split(":")[2]}` : r.reason;
+        const why = unsure ? `cut off @${mark.split(":")[1]}` : r.reason;
         await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=?", [why, d.id]);
         return { ok: false, error: unsure ? "the send was cut off; look in Gmail's Sent before you send again" : "not sent: " + r.reason };
       }
@@ -342,6 +351,7 @@ const tools = {
       await ensure(ctx);
       const [d] = await query(ctx, "SELECT * FROM drafts WHERE id=?", [draft_id.toUpperCase()]);
       if (!d || d.status !== "waiting") return { ok: false, error: "no waiting draft " + draft_id };
+      const done = await checkCutOff(ctx, d); if (done) return done.ok ? { ok: false, error: "this reply already went out, so it was not changed" } : done;
       const id = shortId();
       await exec(ctx, "UPDATE drafts SET status='replaced', done_at=? WHERE id=?", [now(), d.id]);
       await exec(ctx, "INSERT INTO drafts(id, message_id, email, name, subject, kind, summary, text, status, reason, created_at) VALUES(?,?,?,?,?,?,?,?,'waiting','changed by the user',?)",
