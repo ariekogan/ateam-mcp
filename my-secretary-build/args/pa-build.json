@@ -601,7 +601,7 @@
    },
    {
     "path": "package.json",
-    "content": "{\n  \"name\": \"personal-assistant-ui-mcp\",\n  \"version\": \"1.0.0\",\n  \"description\": \"UI plugins for Personal Assistant — dashboard and schedule panel\",\n  \"type\": \"module\",\n  \"main\": \"server.js\",\n  \"scripts\": {\n    \"start\": \"node server.js\",\n    \"build:rn\": \"for f in schedule-panel teach-panel memories-panel pa-dashboard triggers-panel; do esbuild rn-src/$f.tsx --bundle --format=cjs --platform=neutral --outfile=rn-bundle/$f.bundle.js --external:react --external:react-native --external:@adas/plugin-sdk --target=es2016; done && esbuild rn-src/index.tsx --bundle --format=cjs --platform=neutral --outfile=rn-bundle/index.bundle.js --external:react --external:react-native --external:@adas/plugin-sdk --target=es2016\",\n    \"build\": \"npm run build:rn\"\n  },\n  \"dependencies\": {\n    \"@ateam-ai/sdk\": \"*\",\n    \"@modelcontextprotocol/sdk\": \"^1.12.1\",\n    \"zod\": \"^3.23.0\"\n  },\n  \"devDependencies\": {\n    \"esbuild\": \"^0.27.4\",\n    \"typescript\": \"^5.9.3\"\n  }\n}\n"
+    "content": "{\n  \"name\": \"personal-assistant-ui-mcp\",\n  \"version\": \"1.0.0\",\n  \"description\": \"UI plugins for Personal Assistant \\u2014 dashboard and schedule panel\",\n  \"type\": \"module\",\n  \"main\": \"server.js\",\n  \"dependencies\": {\n    \"@ateam-ai/sdk\": \"*\",\n    \"@modelcontextprotocol/sdk\": \"^1.12.1\",\n    \"zod\": \"^3.23.0\"\n  }\n}"
    },
    {
     "path": "server.js",
@@ -691,7 +691,7 @@
   "daily-news-mcp": [
    {
     "path": "package.json",
-    "content": "{\n  \"name\": \"daily-news-mcp\",\n  \"version\": \"1.1.0\",\n  \"type\": \"module\",\n  \"main\": \"server.js\",\n  \"scripts\": {\n    \"build:rn\": \"esbuild rn-src/news-dashboard.tsx --bundle --format=cjs --platform=neutral --outfile=rn-bundle/news-dashboard.bundle.js --external:react --external:react-native --external:@adas/plugin-sdk --target=es2016 && esbuild rn-src/index.tsx --bundle --format=cjs --platform=neutral --outfile=rn-bundle/index.bundle.js --external:react --external:react-native --external:@adas/plugin-sdk --target=es2016\",\n    \"build\": \"npm run build:rn\"\n  },\n  \"dependencies\": {\n    \"@modelcontextprotocol/sdk\": \"^1.0.0\",\n    \"zod\": \"^3.23.8\"\n  },\n  \"devDependencies\": {\n    \"esbuild\": \"^0.27.4\"\n  }\n}\n"
+    "content": "{\n  \"name\": \"daily-news-mcp\",\n  \"version\": \"1.1.0\",\n  \"type\": \"module\",\n  \"main\": \"server.js\",\n  \"dependencies\": {\n    \"@modelcontextprotocol/sdk\": \"^1.0.0\",\n    \"zod\": \"^3.23.8\"\n  }\n}"
    },
    {
     "path": "server.js",

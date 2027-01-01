@@ -8,12 +8,6 @@
   }
  },
  {
-  "name": "build",
-  "tool": "ateam_build_and_run",
-  "argsFile": "args/pa-build-lite.json",
-  "args": {}
- },
- {
   "name": "upload-secretary-mcp",
   "tool": "ateam_upload_connector",
   "argsFile": "args/pa-upload-secretary-mcp.json",
@@ -29,6 +23,12 @@
   "name": "upload-daily-news-mcp",
   "tool": "ateam_upload_connector",
   "argsFile": "args/pa-upload-daily-news-mcp.json",
+  "args": {}
+ },
+ {
+  "name": "build",
+  "tool": "ateam_build_and_run",
+  "argsFile": "args/pa-build-lite.json",
   "args": {}
  },
  {
