@@ -351,7 +351,7 @@ async function replies(out) {
     const why = d.reason && !["ask first", "changed by the user"].includes(d.reason) ? (/another client/i.test(d.reason) ? t().readOther : /kind|approv/i.test(d.reason) ? t().newKind : plain(d.reason, t().notSent)) : null;
     out.append(card(why ? el("span", { class: "why", dir: "auto", text: why }) : null,
       el("h2", { dir: "auto", text: d.subject || d.summary || d.name || d.email }),
-      el("div", { class: "sub", dir: "auto", text: [d.name && d.name !== d.email ? d.name : "", d.email, when(d.created_at)].filter(Boolean).join(" · ") }),
+      el("div", { class: "sub", dir: "auto", text: [d.name && !d.name.includes("@") ? d.name : "", d.email, when(d.created_at)].filter(Boolean).join(" · ") }),
       text, edit, say, el("div", { class: "btns" }, bSend, bChange, bSkip)));
   }
 }

@@ -106,7 +106,9 @@ async function readMail(ctx, messageId) {
     const from = String(r.from), address = singleMailbox(from);
     if (!address) return { unclear: true, from, subject: String(r.subject || "") };
     const m = from.match(/^\s*"((?:[^"\\]|\\.)*)"/) || from.match(/^\s*([^<"]+?)\s*</);
-    return { address, name: m ? m[1].replace(/\\(.)/g, "$1").trim() : "", subject: String(r.subject || "") };
+    // A display name that holds an address is not shown: the card names only the one address the reply goes to.
+    const name = m ? m[1].replace(/\\(.)/g, "$1").trim() : "";
+    return { address, name: name.includes("@") ? "" : name, subject: String(r.subject || "") };
   } catch { return null; }
 }
 

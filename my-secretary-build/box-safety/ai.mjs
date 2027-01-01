@@ -20,7 +20,7 @@ export function createAi() {
       const claude = path === "/api/v1/messages"; // a Claude model is asked in Anthropic's own words, any other as a chat completion
       if (method !== "POST" || !(claude || path === "/api/v1/chat/completions")) return json(404, { error: { message: `the stand-in does not serve ${method} ${path}` } });
       const body = JSON.parse(text), all = [{ content: body.system }, ...(body.messages || [])].map(textOf).join("\n");
-      const planner = /exactly one\*{0,2} (JSON )?Action/i.test(all), id = [...plans.keys()].find((k) => all.includes(k)), plan = planner && plans.get(id);
+      const planner = /exactly one\*{0,2} (JSON )?Action/i.test(all), id = [...plans.keys()].filter((k) => all.includes(k)).sort((a, b) => all.indexOf(a) - all.indexOf(b))[0], plan = planner && plans.get(id);
       // Each run (job) walks the plan from its own start, so two runs of one plan (a schedule for two people) do not share steps.
       const run = (all.match(/\bjob[_-][A-Za-z0-9_-]{6,}/) || ["?"])[0], at = plan ? plan.at.get(run) || 0 : 0;
       if (plan) plan.at.set(run, at + 1);

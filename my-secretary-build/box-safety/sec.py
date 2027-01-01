@@ -209,6 +209,9 @@ def tricks():
         if x.get("subject") == "Herzl 12":
             b.say("   olga presses Send on", x["id"], "(card says", x["email"] + ") ->", json.dumps(mcp("olga", "secretary.drafts.send", {"draft_id": x["id"]}))[:200])
     rows = outbox(n); b.say("   every reply went where its card said:", all(any(x.get("email") and x["email"] in o["to"] for x in d.get("drafts") or []) for o in rows) if rows else "nothing went out")
+def world_():
+    """The outside world again (after a change to the stand-ins): its sign-ins start fresh, so olga connects again after it."""
+    p = subprocess.run(["bash", F + "/up.sh"], capture_output=True, text=True, timeout=600); b.say((p.stdout + p.stderr).strip()[-600:])
 def peek():
     """A client's mail run that reads ANOTHER client's mail (by its id): it gets that record, but its reply never goes out by itself
     and its card says so."""
@@ -250,4 +253,4 @@ def schedrec():
     b.say(f"-- schedule runs that tried a door: {len(js)}"); [show(j) for j in js]
 def log_():
     l = world("/ai"); b.say("AI calls:", len(l), "| a real AI's address refused:", sum(1 for x in l if "refused" in x["kind"]))
-for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "schedrec": schedrec, "log": log_}[s]()
+for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "world": world_, "schedrec": schedrec, "log": log_}[s]()
