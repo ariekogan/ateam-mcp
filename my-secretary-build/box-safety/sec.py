@@ -294,6 +294,38 @@ def changesend():
         time.sleep(8)
     # only this card waits now? send the others away first is not needed: the page's first card is the newest
     screen("olga", "changesend"); rows = outbox(n); b.say("   times it went out:", len(rows))
+def cutoff():
+    """Maya's part restarts in the middle of a send. A: the mail still went out; B: it did not. After a few minutes A counts as sent
+    (no card), B is a card again with plain words, and a new Send on it goes out once."""
+    import threading
+    def one(tag, drop):
+        n = len(world("/outbox"))
+        m = world("/deliver", {"to": OLGA, "from": "Dana Client <dana@client.test>", "subject": f"Cut {tag}", "body": "Can you come?"})
+        plan(m["id"], [step("gmail.read", id=m["id"]), step("secretary.mail.context", message_id=m["id"]),
+                       step("secretary.mail.handled", message_id=m["id"], kind="inspection_request", summary="asks", reply_text=f"Hi Dana ({tag})."), step("sys.finalizePlan", content="ok")])
+        d = None
+        for _ in range(60):
+            d = next((x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x.get("subject") == f"Cut {tag}"), None)
+            if d: break
+            time.sleep(8)
+        if not d: b.say("   no waiting reply came"); return
+        world("/hold", {"account": OLGA, "ms": 40000, "drop": drop}); out = []
+        th = threading.Thread(target=lambda: out.append(mcp("olga", "secretary.drafts.send", {"draft_id": d["id"]}))); th.start(); time.sleep(8)
+        names = subprocess.run("docker ps --format '{{.Names}}' | grep -i secretary", shell=True, capture_output=True, text=True).stdout.split()
+        b.say(f"-- {tag}: Send pressed on {d['id']}, Gmail answers only after 40 s ({'and then refuses' if drop else 'and then sends'}); restarting Maya's part now:", names)
+        for x in names: subprocess.run(["docker", "restart", x], capture_output=True)
+        th.join(120); b.say("   the press got:", json.dumps(out)[:220])
+        time.sleep(45); b.say("   went out so far:", len(world("/outbox")[n:]))
+        b.say("   right away, the draft is:", next((x["status"][:8] for x in mcp("olga", "secretary.drafts", {"all": True}).get("drafts") or [] if x["id"] == d["id"]), "?"))
+        time.sleep(150)
+        w = [x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x["id"] == d["id"]]
+        s_ = mcp("olga", "secretary.settings", {})
+        b.say("   after 3+ min: waiting card:", json.dumps([(x["id"], x["status"], x["reason"]) for x in w]), "| waiting count:", (s_.get("counts") or {}).get("waiting_replies"))
+        if w:
+            screen("olga", "look")
+            b.say("   olga presses Send again:", json.dumps(mcp("olga", "secretary.drafts.send", {"draft_id": d["id"]}))[:200])
+        rows = outbox(n); b.say(f"   {tag}: times it went out:", len(rows))
+    one("A", False); one("B", True)
 def pickup():
     """A mail run cut off by a restart of Core is started again, once (ownInboxWatch): the new run gets the same rules."""
     n = len(world("/outbox")); t = time.time()
@@ -317,4 +349,4 @@ def schedrec():
     b.say(f"-- schedule runs that tried a door: {len(js)}"); [show(j) for j in js]
 def log_():
     l = world("/ai"); b.say("AI calls:", len(l), "| a real AI's address refused:", sum(1 for x in l if "refused" in x["kind"]))
-for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "world": world_, "diag": diag, "double": double, "noreply": noreply, "changesend": changesend, "schedrec": schedrec, "log": log_}[s]()
+for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "world": world_, "diag": diag, "cutoff": cutoff, "double": double, "noreply": noreply, "changesend": changesend, "schedrec": schedrec, "log": log_}[s]()

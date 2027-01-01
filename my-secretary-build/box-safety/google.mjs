@@ -43,6 +43,7 @@ export function createGoogle({ accounts, now = Date.now }) {
     }
     return true;
   }
+  const holds = new Map();
   const json = (status, body) => ({ status, type: "application/json", body: JSON.stringify(body) });
   const refused = (status, message) => json(status, { error: { code: status, message, status } });
 
@@ -78,7 +79,12 @@ export function createGoogle({ accounts, now = Date.now }) {
       const max = Number(q.get("maxResults")) || 100, at = Number(q.get("pageToken")) || 0, page = found.slice(at, at + max);
       return json(200, { ...(page.length ? { messages: page.map((m) => ({ id: m.id, threadId: m.threadId })) } : {}), resultSizeEstimate: found.length, ...(found.length > at + max ? { nextPageToken: String(at + max) } : {}) });
     }
-    if (p === "/messages/send" && method === "POST") return send(box, body.raw, body.threadId);
+    if (p === "/messages/send" && method === "POST") {
+      // A test can hold one account's sends: they answer only after ms, and with drop they never go out (a send cut off on the way).
+      const h = holds.get(box.account); if (!h) return send(box, body.raw, body.threadId);
+      holds.delete(box.account);
+      return new Promise((ok) => setTimeout(() => ok(h.drop ? refused(503, "Backend Error") : send(box, body.raw, body.threadId)), h.ms));
+    }
     if (p === "/messages/batchModify") { relabel(body.ids || [], body.addLabelIds, body.removeLabelIds); return { status: 204, type: "application/json", body: "" }; }
     if (p === "/labels") return json(200, { labels: ["INBOX", "SENT", "UNREAD", "SPAM", "TRASH"].map((id) => ({ id, name: id, type: "system" })) });
     if (p === "/settings/sendAs") return json(200, { sendAs: [{ sendAsEmail: box.account, isPrimary: true, isDefault: true, displayName: "" }] });
@@ -131,6 +137,7 @@ export function createGoogle({ accounts, now = Date.now }) {
       return { id: m.id, threadId: m.threadId };
     },
     cut(account) { boxes.get(account).cut = true; },
+    hold(account, ms, drop) { holds.set(account, { ms: Number(ms) || 60000, drop: !!drop }); },
     outbox: (account) => outbox.filter((o) => !account || o.account === account),
     calls: () => calls,
   };

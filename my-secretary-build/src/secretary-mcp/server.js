@@ -122,12 +122,37 @@ async function replyAsUser(ctx, messageId, body, to) {
   }
 }
 
+// How many sent messages the owner's Gmail holds in the conversation of one mail, or -1 when it cannot be read. A send that was cut
+// off is judged by this: one more than when it started means it went out.
+async function sentInThread(ctx, messageId) {
+  try {
+    const m = await mcpCall("gmail.read", { id: messageId, _adas_actor: ctx.actorId });
+    if (!m || !m.threadId) return -1;
+    const t = await mcpCall("gmail.thread", { thread_id: m.threadId, _adas_actor: ctx.actorId });
+    return Array.isArray(t?.messages) ? t.messages.filter((x) => (x.labelIds || []).includes("SENT")).length : -1;
+  } catch { return -1; }
+}
+const CUT_OFF_MS = 3 * 60e3;
+// A send that never finished (Maya's part restarted in the middle) does not vanish: after a few minutes it is checked in Gmail. It went
+// out: it is marked sent. It did not, or Gmail cannot tell: it waits again, and its card says the last send was cut off.
+async function reviveCutOff(ctx) {
+  const rows = await query(ctx, "SELECT id, message_id, status FROM drafts WHERE status LIKE 'sending:%'");
+  for (const d of rows) {
+    const [, at, before] = d.status.split(":");
+    if (Date.now() - Number(at) < CUT_OFF_MS) continue;
+    const now_ = await sentInThread(ctx, d.message_id);
+    if (Number(before) >= 0 && now_ > Number(before)) await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status=?", [now(), d.id, d.status]);
+    else await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=? AND status=?", [`cut off #${before}`, d.id, d.status]);
+  }
+}
+
 const SETTING_KEYS = ["assistant_name", "language", "send_mode", "signature", "owner_name", "business", "setup_done"];
 
 const tools = {
   "secretary.settings": {
     description: "This user's own secretary settings: assistant_name, language (en or he), send_mode (ask_first or automatic), signature, owner_name, business, setup_done. Also counts: waiting replies, customers, playbook kinds.",
     async handler(_a, ctx) {
+      try { await reviveCutOff(ctx); } catch {} // a send cut off minutes ago counts again as waiting
       const { settings: s, counts } = await overview(ctx);
       return { ok: true, settings: s, counts };
     },
@@ -272,7 +297,7 @@ const tools = {
     description: "This user's replies waiting for their OK (status waiting), newest first; with all: true also the last sent and dropped ones.",
     input: { all: z.boolean().optional() },
     async handler({ all }, ctx) {
-      await ensure(ctx);
+      await ensure(ctx); await reviveCutOff(ctx);
       const rows = all ? await query(ctx, "SELECT * FROM drafts ORDER BY created_at DESC LIMIT 50") : await query(ctx, "SELECT * FROM drafts WHERE status='waiting' ORDER BY created_at DESC");
       return { ok: true, drafts: rows };
     },
@@ -281,17 +306,30 @@ const tools = {
     description: "Send ONE waiting reply exactly as it is, from the user's Gmail, by its draft id (like D-3F2A). Only when the user said to send that draft.",
     input: { draft_id: z.string() },
     async handler({ draft_id }, ctx) {
-      await ensure(ctx);
+      await ensure(ctx); await reviveCutOff(ctx);
       const [d] = await query(ctx, "SELECT * FROM drafts WHERE id=?", [draft_id.toUpperCase()]);
       if (!d) return { ok: false, error: "no draft " + draft_id };
       if (d.status !== "waiting") return { ok: false, error: `draft ${d.id} is ${d.status}, not waiting` };
+      // After a cut-off send: if Gmail now holds one more sent message in that conversation, it went out then; do not send it twice.
+      const cut = /^cut off #(-?\d+)/.exec(d.reason || "");
+      const before = await sentInThread(ctx, d.message_id);
+      if (cut && Number(cut[1]) >= 0 && before > Number(cut[1])) {
+        await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status='waiting'", [now(), d.id]);
+        return { ok: true, sent: d.id, to: d.email, note: "it had already gone out the first time" };
+      }
       // One send per draft, also for two presses at the same moment: only the call that moves it from waiting to its own mark sends.
-      const mark = "sending:" + randomUUID();
+      const mark = `sending:${Date.now()}:${cut ? cut[1] : before}:${randomUUID()}`;
       await exec(ctx, "UPDATE drafts SET status=? WHERE id=? AND status='waiting'", [mark, d.id]);
       const [mine] = await query(ctx, "SELECT status FROM drafts WHERE id=?", [d.id]);
       if (!mine || mine.status !== mark) return { ok: false, error: `draft ${d.id} is already being sent` };
       const r = await replyAsUser(ctx, d.message_id, d.text, d.email); // exactly the address the card showed
-      if (!r.sent) { await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=?", [r.reason, d.id]); return { ok: false, error: "not sent: " + r.reason }; }
+      if (!r.sent) {
+        // No clear answer (a time-out, a lost connection) may still have gone out: it waits as cut off, checked in Gmail before a new send.
+        const unsure = /time|abort|network|socket|econn|no_answer|reset|503|502/i.test(r.reason);
+        const why = unsure ? `cut off #${mark.split(":")[2]}` : r.reason;
+        await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=?", [why, d.id]);
+        return { ok: false, error: unsure ? "the send was cut off; look in Gmail's Sent before you send again" : "not sent: " + r.reason };
+      }
       await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=?", [now(), d.id]);
       await addEvent(ctx, d.email, "reply", "Reply sent: " + d.text.slice(0, 120));
       return { ok: true, sent: d.id, to: d.email };
@@ -342,7 +380,7 @@ const tools = {
   "secretary.today": {
     description: "What happened today and what is open for this user: mail handled, replies waiting, replies sent, documents saved.",
     async handler(_a, ctx) {
-      await ensure(ctx);
+      await ensure(ctx); await reviveCutOff(ctx);
       const since = new Date(Date.now() - 24 * 3600e3).toISOString();
       const events = await query(ctx, "SELECT e.at, e.kind, e.what, e.link, e.email, c.name FROM events e LEFT JOIN customers c ON c.email=e.email WHERE e.at>=? ORDER BY e.at DESC LIMIT 100", [since]);
       const waiting = await query(ctx, "SELECT id, email, name, summary, text FROM drafts WHERE status='waiting' ORDER BY created_at DESC");
