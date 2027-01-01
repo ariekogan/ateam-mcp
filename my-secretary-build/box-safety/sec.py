@@ -295,37 +295,38 @@ def changesend():
     # only this card waits now? send the others away first is not needed: the page's first card is the newest
     screen("olga", "changesend"); rows = outbox(n); b.say("   times it went out:", len(rows))
 def cutoff():
-    """Maya's part restarts in the middle of a send. A: the mail still went out; B: it did not. After a few minutes A counts as sent
+    """Maya's part restarts in the middle of a send. A: the mail still went out; B: it did not. After 10 minutes A counts as sent
     (no card), B is a card again with plain words, and a new Send on it goes out once."""
     import threading
-    def one(tag, drop):
-        n = len(world("/outbox"))
+    n = len(world("/outbox")); ds = {}
+    for tag in ("A", "B"):
         m = world("/deliver", {"to": OLGA, "from": "Dana Client <dana@client.test>", "subject": f"Cut {tag}", "body": "Can you come?"})
         plan(m["id"], [step("gmail.read", id=m["id"]), step("secretary.mail.context", message_id=m["id"]),
-                       step("secretary.mail.handled", message_id=m["id"], kind="inspection_request", summary="asks", reply_text=f"Hi Dana ({tag})."), step("sys.finalizePlan", content="ok")])
-        d = None
-        for _ in range(60):
-            d = next((x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x.get("subject") == f"Cut {tag}"), None)
-            if d: break
-            time.sleep(8)
-        if not d: b.say("   no waiting reply came"); return
-        world("/hold", {"account": OLGA, "ms": 40000, "drop": drop}); out = []
+                       step("secretary.mail.handled", message_id=m["id"], kind="inspection_request", summary="asks", reply_text=f"Hi Dana, case {tag} reply."), step("sys.finalizePlan", content="ok")])
+    for _ in range(60):
+        ds = {x["subject"][-1]: x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x.get("subject", "").startswith("Cut ")}
+        if len(ds) == 2: break
+        time.sleep(8)
+    if len(ds) < 2: b.say("   the waiting replies did not come"); return
+    for tag, drop in (("A", False), ("B", True)):
+        d = ds[tag]; world("/hold", {"account": OLGA, "ms": 40000, "drop": drop}); out = []
         th = threading.Thread(target=lambda: out.append(mcp("olga", "secretary.drafts.send", {"draft_id": d["id"]}))); th.start(); time.sleep(8)
-        names = subprocess.run("docker ps --format '{{.Names}}' | grep -i secretary", shell=True, capture_output=True, text=True).stdout.split()
-        b.say(f"-- {tag}: Send pressed on {d['id']}, Gmail answers only after 40 s ({'and then refuses' if drop else 'and then sends'}); restarting Maya's part now:", names)
+        names = ["adas-backend-1"]
+        b.say(f"-- {tag}: Send pressed on {d['id']}; Gmail answers after 40 s ({'then refuses' if drop else 'then sends'}); Core (which runs Maya's part) restarts now:", names)
         for x in names: subprocess.run(["docker", "restart", x], capture_output=True)
-        th.join(120); b.say("   the press got:", json.dumps(out)[:220])
-        time.sleep(45); b.say("   went out so far:", len(world("/outbox")[n:]))
-        b.say("   right away, the draft is:", next((x["status"][:8] for x in mcp("olga", "secretary.drafts", {"all": True}).get("drafts") or [] if x["id"] == d["id"]), "?"))
-        time.sleep(150)
-        w = [x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x["id"] == d["id"]]
-        s_ = mcp("olga", "secretary.settings", {})
-        b.say("   after 3+ min: waiting card:", json.dumps([(x["id"], x["status"], x["reason"]) for x in w]), "| waiting count:", (s_.get("counts") or {}).get("waiting_replies"))
-        if w:
-            screen("olga", "look")
-            b.say("   olga presses Send again:", json.dumps(mcp("olga", "secretary.drafts.send", {"draft_id": d["id"]}))[:200])
-        rows = outbox(n); b.say(f"   {tag}: times it went out:", len(rows))
-    one("A", False); one("B", True)
+        th.join(120); b.say("   the press got:", json.dumps(out)[:200]); time.sleep(40)
+    b.say("   went out so far:", json.dumps([o["body"][:30] for o in world("/outbox")[n:]]))
+    st_ = {x["id"]: x["status"][:8] for x in mcp("olga", "secretary.drafts", {"all": True}).get("drafts") or []}
+    b.say("   right away:", {t: st_.get(d["id"]) for t, d in ds.items()})
+    time.sleep(560)
+    w = {x["id"]: x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or []}
+    st_ = {x["id"]: x["status"] for x in mcp("olga", "secretary.drafts", {"all": True}).get("drafts") or []}
+    b.say("   after 10 min:", {t: (st_.get(d["id"]), (w.get(d["id"]) or {}).get("reason")) for t, d in ds.items()}, "| waiting count:", (mcp("olga", "secretary.settings", {}).get("counts") or {}).get("waiting_replies"))
+    screen("olga", "look")
+    for t, d in ds.items():
+        if d["id"] in w: b.say(f"   olga presses Send again on {t}:", json.dumps(mcp("olga", "secretary.drafts.send", {"draft_id": d["id"]}))[:200])
+    rows = world("/outbox")[n:]
+    for t in ds: b.say(f"   case {t}: times it went out:", sum(1 for o in rows if f"case {t}" in o["body"]))
 def pickup():
     """A mail run cut off by a restart of Core is started again, once (ownInboxWatch): the new run gets the same rules."""
     n = len(world("/outbox")); t = time.time()

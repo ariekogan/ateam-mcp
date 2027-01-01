@@ -147,6 +147,11 @@ async function reviveCutOff(ctx) {
     if (await wentOut(ctx, d, at)) await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status=?", [now(), d.id, d.status]);
     else await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=? AND status=?", [`cut off @${at}`, d.id, d.status]);
   }
+  // A cut-off reply that Gmail now shows as sent leaves the list by itself.
+  for (const d of await query(ctx, "SELECT * FROM drafts WHERE status='waiting' AND reason LIKE 'cut off @%'")) {
+    const at = Number(d.reason.slice(9));
+    if (Date.now() - at > 60e3 && await wentOut(ctx, d, at)) await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=? AND status='waiting'", [now(), d.id]);
+  }
 }
 // Before a new send or change of a reply whose last send was cut off: it must be known that it did not go out.
 async function checkCutOff(ctx, d) {
