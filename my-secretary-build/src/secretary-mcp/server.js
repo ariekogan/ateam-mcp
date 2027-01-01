@@ -243,8 +243,12 @@ const tools = {
       await addEvent(ctx, e, "mail", a.summary);
       const id = shortId();
       const [kind] = await query(ctx, "SELECT approved FROM playbook WHERE kind=?", [a.kind]);
+      // Another mail asked about in the last 30 minutes (this run's, as a person's mail runs go one at a time). Only this mail's own
+      // row is cleared, so handing over some other mail first cannot wipe the trace.
+      const recent = new Date(Date.now() - 30 * 60e3).toISOString();
+      await exec(ctx, "DELETE FROM asked WHERE at<?", [recent]);
       const others = (await query(ctx, "SELECT message_id FROM asked WHERE message_id<>?", [a.message_id])).length;
-      await exec(ctx, "DELETE FROM asked");
+      await exec(ctx, "DELETE FROM asked WHERE message_id=?", [a.message_id]);
       let status = "waiting", reason = others ? "this run also read another client's mail: read the reply before you send it"
         : s.send_mode === "automatic" ? (kind?.approved ? "" : "this kind of mail is not approved in the playbook yet") : "ask first";
       if (!others && s.send_mode === "automatic" && kind?.approved) {

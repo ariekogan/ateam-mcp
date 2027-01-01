@@ -40,11 +40,14 @@ PLANNER = ["sys.step", "sys.finalizePlan", "sys.askForContextAndTools", "sys.ask
 TYPED = {"root_origin_type": "channel", "channel": ["web_chat", "whatsapp", "telegram", "slack"], "outside_root": False}
 SECRETARY_READS = ["secretary.settings", "secretary.today", "secretary.drafts", "secretary.customers", "secretary.customer", "secretary.playbook",
                    "gmail.search", "gmail.read", "gmail.thread", "sys.emitUserMessage"]
-SECRETARY_RULES = [{"effect": "allow", "tools": ["*"], "when": TYPED},
+# A note from a run nobody typed goes only to the person the run works for, never to the staff (review 01-01: a client's mail could
+# otherwise have Maya message the workspace's admins with anything it read).
+TO_OWN_PERSON = {"effect": "constrain", "tools": ["sys.emitUserMessage"], "constrain": {"inject_args": {"context": {"audience": "current_user"}}}}
+SECRETARY_RULES = [{"effect": "allow", "tools": ["*"], "when": TYPED}, TO_OWN_PERSON,
                    {"effect": "allow", "tools": PLANNER + SECRETARY_READS},
                    {"effect": "deny", "tools": ["*"], "deny_message": GUARD_WORDS}]
 # The run a client's mail starts: only its own mail and its own client. The writer is read from the mail itself by every tool here.
-MAIL_RUN_RULES = [{"effect": "allow", "tools": PLANNER + ["gmail.read", "gmail.attachment", "cloud.upload", "secretary.mail.context",
+MAIL_RUN_RULES = [TO_OWN_PERSON, {"effect": "allow", "tools": PLANNER + ["gmail.read", "gmail.attachment", "cloud.upload", "secretary.mail.context",
                                                           "secretary.mail.handled", "secretary.document.filed", "sys.emitUserMessage"]},
                   {"effect": "deny", "tools": ["*"], "deny_message": GUARD_WORDS}]
 
@@ -55,7 +58,7 @@ def skill(id, name, description, persona, connectors, tools=(), triggers=(), hid
          "role": {"name": name, "persona": persona, "goals": [], "limitations": []},
          "tools": list(tools), "connectors": connectors, "triggers": list(triggers),
          "policy": {"guardrails": {"never": list(never), "always": list(always)}, "approvals": [], "workflows": [], "escalation": {"enabled": False, "conditions": [], "target": ""}},
-         "access_policy": {"rules": list(rules)}}
+         "access_policy": {"rules": list(rules) or [{"effect": "allow", "tools": ["*"]}]}}
     if hidden: s["hiddenFromUser"] = True
     return s
 

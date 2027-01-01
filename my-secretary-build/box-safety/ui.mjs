@@ -24,6 +24,9 @@ try {
   if (DO === "connect") {
     const row = f.locator(".item", { hasText: /Your email/ }).first(), btn = row.locator("button");
     log("email row:", flat(await row.innerText()));
+    for (let i = 0; i < 20 && !/Connect|Start/.test(await row.innerText().catch(() => "")); i++) await page.waitForTimeout(1000);
+    if (/Start/.test(await row.innerText())) { await row.locator("button", { hasText: "Start" }).click(); await page.waitForTimeout(4000); log("pressed Start:", flat(await row.innerText())); }
+    else {
     const [popup] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), btn.click()]);
     await popup.waitForSelector(`[data-account="${ACCOUNT}"]`, { timeout: 40000 }); log("a sign-in window opened:", new URL(popup.url()).host); await shot(popup);
     await popup.click(`[data-account="${ACCOUNT}"]`);
@@ -33,6 +36,7 @@ try {
     await row.locator("button", { hasText: "Start" }).click();
     for (let i = 0; i < 30 && !/Working for you/.test(await f.locator("#status").innerText().catch(() => "")); i++) await page.waitForTimeout(1000);
     log("after Start, the header says:", flat(await f.locator("#status").innerText())); await shot();
+    }
   } else if (DO === "look") {
     await f.locator("#tabs button").nth(1).click(); await page.waitForTimeout(2500);
     const cards = f.locator(".card", { has: f.locator("button", { hasText: /^Send$/ }) });
