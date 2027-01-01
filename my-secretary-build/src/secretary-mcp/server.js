@@ -131,9 +131,10 @@ async function wentOut(ctx, d, sinceMs) {
     if (!m || !m.threadId) return null;
     const t = await mcpCall("gmail.thread", { thread_id: m.threadId, _adas_actor: ctx.actorId });
     if (!Array.isArray(t?.messages)) return null;
-    const head = flat(d.text).slice(0, 40);
-    return t.messages.some((x) => (x.labelIds || []).includes("SENT") && head && flat(x.snippet).startsWith(head)
-      && !(Date.parse(x.date) < sinceMs - 120e3));
+    const head = flat(d.text).slice(0, 120), to = String(d.email || "").toLowerCase();
+    return t.messages.some((x) => (x.labelIds || []).includes("SENT") && head && to && flat(x.snippet).startsWith(flat(x.snippet).length < head.length ? head.slice(0, flat(x.snippet).length) : head)
+      && flat(x.snippet).length >= Math.min(40, head.length) && String(x.to || "").toLowerCase().includes(to)
+      && Date.parse(x.date) >= sinceMs - 120e3);
   } catch { return null; }
 }
 const CUT_OFF_MS = 10 * 60e3; // longer than any send takes, retries included
