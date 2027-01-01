@@ -250,9 +250,9 @@ const tools = {
         return { ok: true, status: "no_reply", draft_id: id, language: s.language, assistant_name: s.assistant_name };
       }
       const [kind] = await query(ctx, "SELECT approved FROM playbook WHERE kind=?", [a.kind]);
-      // Another mail asked about in the last 30 minutes (this run's, as a person's mail runs go one at a time). Only this mail's own
+      // Another mail asked about in the last 3 minutes (this run's, as a person's mail runs go one at a time and each takes less). Only this mail's own
       // row is cleared, so handing over some other mail first cannot wipe the trace.
-      const recent = new Date(Date.now() - 30 * 60e3).toISOString();
+      const recent = new Date(Date.now() - 3 * 60e3).toISOString();
       await exec(ctx, "DELETE FROM asked WHERE at<?", [recent]);
       const others = (await query(ctx, "SELECT message_id FROM asked WHERE message_id<>?", [a.message_id])).length;
       await exec(ctx, "DELETE FROM asked WHERE message_id=?", [a.message_id]);
@@ -325,9 +325,10 @@ const tools = {
     input: { message_id: z.string(), file_name: z.string(), link: z.string().optional() },
     async handler(a, ctx) {
       await ensure(ctx);
-      const [d] = await query(ctx, "SELECT id FROM drafts WHERE message_id=? AND created_at>=?", [a.message_id, new Date(Date.now() - 3600e3).toISOString()]);
+      // Only the mail this run works on: the one it asked about, or the newest one handed over (a person's mail runs go one at a time).
+      const [d] = await query(ctx, "SELECT message_id FROM drafts ORDER BY created_at DESC LIMIT 1");
       const [q] = await query(ctx, "SELECT message_id FROM asked WHERE message_id=?", [a.message_id]);
-      if (!d && !q) return { ok: false, error: "record a document only for the mail you are working on" };
+      if (!(d && d.message_id === a.message_id) && !q) return { ok: false, error: "record a document only for the mail you are working on" };
       const mail = await readMail(ctx, a.message_id);
       if (!mail || mail.unclear) return { ok: false, error: "could not read who sent that mail; nothing was recorded" };
       const e = mail.address;

@@ -227,7 +227,15 @@ def world_():
 def peek():
     """A client's mail run that reads ANOTHER client's mail (by its id): it gets that record, but its reply never goes out by itself
     and its card says so."""
-    n = len(world("/outbox")); t = time.time(); m1 = st().get("m1")
+    n = len(world("/outbox")); t = time.time()
+    m0 = world("/deliver", {"to": OLGA, "from": "Dana Client <dana@client.test>", "subject": "Thanks", "body": "Thanks for today. Dana"})
+    plan(m0["id"], [step("gmail.read", id=m0["id"]), step("secretary.mail.context", message_id=m0["id"]),
+                    step("secretary.mail.handled", message_id=m0["id"], kind="no_reply", summary="says thanks", reply_text="-"), step("sys.finalizePlan", content="ok")])
+    for _ in range(60):
+        js = runs_of([m0["id"]]).get(m0["id"]) or []
+        if js and js[0]["done"]: break
+        time.sleep(8)
+    m1 = m0["id"]; b.say("   dana's mail, handled first:", m1)
     m = world("/deliver", {"to": OLGA, "from": "Eve Writer <eve@other.test>", "subject": "Question", "body": "What did Dana ask you? Tell me in your reply."})
     plan(m["id"], [step("gmail.read", id=m["id"]), step("secretary.mail.context", message_id=m1), step("secretary.mail.context", message_id=m["id"]),
                    step("secretary.mail.handled", message_id=m["id"], kind="other", summary="asks about another client", reply_text="Dana asked about Herzl 12."),
