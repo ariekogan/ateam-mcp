@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# My Secretary on a borrowed dev(n) box, through the public builder tools (the box's own ateam-mcp, Builder and Core).
+# The box's test owner stands in for a person; nobody real is involved. From an ai-dev-assistant clone:
+#   scripts/dev-n/devn.sh exec <id> <this dir>/box.sh <this dir, packed by pack.sh>
+# Env from the exec verb: LLM_KEY, ADMIN_PW. Never prints a key or token (they stay in /root/sec, root only).
+# STEP=setup (default: workspace, AI, owner token, a person's key) | STEP=<calls file name without .json>
+set -u
+STEP=${STEP:-$(cat /root/files/STEP 2>/dev/null || echo setup)}
+T=my-secretary; B=$(grep -h '^DOMAIN=' /opt/adas/repo/.env | cut -d= -f2-); S=https://sysadmin.$B; A=https://app.$B
+W=/root/sec; mkdir -p $W; chmod 700 $W; J=$W/jar
+MCPC=$(docker ps --format '{{.Names}}' | grep -E '(^|-)ateam-mcp-1$' | head -1)
+echo "Box: Core $(cat /opt/adas/repo/.deployed-sha 2>/dev/null | cut -c1-9), Builder $(git -C /opt/adas/adas_mcp_toolbox_builder rev-parse --short HEAD 2>/dev/null), mcp container $MCPC, step $STEP"
+if [ "$STEP" = setup ]; then
+  : > $J; OWNER=$(grep -h "^OWNER_EMAIL=" /opt/adas/repo/.env | cut -d= -f2-) python3 -c 'import json,os;print(json.dumps({"email":os.environ["OWNER"],"password":os.environ["ADMIN_PW"]}))' > $W/l.json
+  echo "sysadmin login $(curl -sS -o /dev/null -w '%{http_code}' -c $J -H 'Content-Type: application/json' -d @$W/l.json $S/api/auth/local-login)"; rm -f $W/l.json
+  c=$(curl -sS -o $W/t.json -w '%{http_code}' -b $J -H 'Content-Type: application/json' -d "{\"id\":\"$T\",\"name\":\"My Secretary\",\"trial\":false}" $S/api/admin/tenants)
+  echo "workspace create $c"; [ "$c" = 201 ] && python3 -c 'import json;open("/root/sec/service.key","w").write(json.load(open("/root/sec/t.json"))["apiKey"])'; rm -f $W/t.json
+  python3 -c 'import json,os;print(json.dumps({"llmProvider":"anthropic","anthropicApiKey":os.environ["LLM_KEY"]}))' > $W/llm.json
+  echo "AI key $(curl -sS -o /dev/null -w '%{http_code}' -b $J -X PUT -H 'Content-Type: application/json' -d @$W/llm.json $S/api/admin/config/llm/global)"; rm -f $W/llm.json
+  python3 -c 'import json;t=lambda m:{"provider":"anthropic","model":m};print(json.dumps({"CLASSIFY":t("claude-haiku-5-5"),"FAST":t("claude-haiku-5-5"),"NORMAL":t("claude-sonnet-5-5"),"DEEP":t("claude-sonnet-5-5")}))' > $W/m.json
+  echo "models $(curl -sS -o /dev/null -w '%{http_code}' -b $J -X PATCH -H 'Content-Type: application/json' -d @$W/m.json $S/api/engine/tiers)"; rm -f $W/m.json
+  ( umask 077; curl -sS -b $J -X POST -H 'Content-Type: application/json' -d '{}' $S/api/admin/tenants/$T/impersonate | python3 -c 'import json,sys;print(json.load(sys.stdin).get("token",""))' > $W/owner.tok )
+  [ -s $W/owner.tok ] && echo "owner token ok" || { echo "FAIL no owner token"; exit 1; }
+  c=$(curl -sS -o $W/k.json -w '%{http_code}' -X POST -H "Authorization: Bearer $(cat $W/owner.tok)" -H "X-ADAS-TENANT: $T" $A/api/tenant-api-key/rotate)
+  echo "person key $c"; [ "$c" = 200 ] && ( umask 077; python3 -c 'import json;open("/root/sec/key","w").write(json.load(open("/root/sec/k.json"))["apiKey"])' ) || head -c 300 $W/k.json; rm -f $W/k.json
+  exit 0
+fi
+[ -s $W/key ] || { echo "STOP: no person key; run STEP=setup first"; exit 1; }
+[ -n "$MCPC" ] || { echo "STOP: no ateam-mcp container"; exit 1; }
+IDX=$(docker exec "$MCPC" sh -c 'ls /app/node_modules/@ateam-ai/mcp/src/index.js /app/src/index.js 2>/dev/null | head -1')
+docker exec "$MCPC" sh -c 'rm -rf /app/.sec && mkdir -p /app/.sec && chmod 700 /app/.sec'
+docker cp /root/files/. "$MCPC":/app/.sec/ >/dev/null; docker cp $W/key "$MCPC":/app/.sec/.key >/dev/null
+docker exec -e KEY_FILE=/app/.sec/.key -e MCP_INDEX="$IDX" -e OUT_DIR=/app/.sec/out "$MCPC" sh -c "cd /app/.sec && node run.mjs calls/$STEP.json" 2>&1 | tail -40
+echo "=== answers"
+for f in $(docker exec "$MCPC" sh -c "ls /app/.sec/out/$STEP/"); do echo "--- $f"; docker exec "$MCPC" cat "/app/.sec/out/$STEP/$f" | head -c ${MAXC:-6000}; echo; done
+docker exec "$MCPC" rm -rf /app/.sec
