@@ -1,0 +1,1 @@
+[{"name": "after", "tool": "ateam_test_skill", "args": {"solution_id": "my-secretary", "skill_id": "secretary", "on": "live", "wait_for": "root", "chain_timeout_ms": 300000, "message": "Show me all my replies, also the sent and dropped ones."}}]
