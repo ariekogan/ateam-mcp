@@ -1,0 +1,158 @@
+[
+ {
+  "name": "health",
+  "tool": "ateam_get_solution",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "view": "connectors_health"
+  }
+ },
+ {
+  "name": "widgets",
+  "tool": "ateam_get_widget_catalog",
+  "args": {
+   "solution_id": "personal-ai-assistant"
+  }
+ },
+ {
+  "name": "persona",
+  "tool": "ateam_create_test_persona",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "name": "Noa Tester",
+   "roles": [
+    "business_owner"
+   ]
+  }
+ },
+ {
+  "name": "chat-hello",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Hi, what can you do for me?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "pa-remember",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "personal-assistant",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Please remember that my daughter's name is Tamar and she has a piano lesson every Tuesday."
+  }
+ },
+ {
+  "name": "pa-recall",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "personal-assistant",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "What do you remember about my family?"
+  }
+ },
+ {
+  "name": "pa-remind",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "personal-assistant",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Remind me tomorrow at 9:00 to call the bank."
+  }
+ },
+ {
+  "name": "pa-reminders",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "personal-assistant",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "What reminders do I have?"
+  }
+ },
+ {
+  "name": "pa-news",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "personal-assistant",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "What's in the tech news today? Just the top 3."
+  }
+ },
+ {
+  "name": "pa-schedule",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "personal-assistant",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "What's on my calendar today?"
+  }
+ },
+ {
+  "name": "sec-hello",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Hi Maya, I'm Noa, I run a small accounting office. What do you need from me to start?"
+  }
+ },
+ {
+  "name": "sec-mail",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "mail-handler",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "A new client mail arrived. messageId: test-msg-101, threadId: test-thr-101. From: Avi Levi <avi@levi-bakery.example>, owner of Levi Bakery. Subject: Annual report. Text: 'Hi Noa, when can we meet to close last year's annual report? Avi'. Gmail is not connected in this test, so use this text as the mail."
+  }
+ },
+ {
+  "name": "sec-waiting",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Are any replies waiting for my OK?"
+  }
+ },
+ {
+  "name": "pa-asks-mail",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "personal-assistant",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Did any client write to me today?"
+  }
+ }
+]

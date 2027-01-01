@@ -1,0 +1,41 @@
+[
+ {
+  "name": "build",
+  "tool": "ateam_build_and_run",
+  "argsFile": "args/pa-build-lite.json",
+  "args": {}
+ },
+ {
+  "name": "upload-secretary-mcp",
+  "tool": "ateam_upload_connector",
+  "argsFile": "args/pa-upload-secretary-mcp.json",
+  "args": {}
+ },
+ {
+  "name": "upload-personal-assistant-ui-mcp",
+  "tool": "ateam_upload_connector",
+  "argsFile": "args/pa-upload-personal-assistant-ui-mcp.json",
+  "args": {}
+ },
+ {
+  "name": "upload-daily-news-mcp",
+  "tool": "ateam_upload_connector",
+  "argsFile": "args/pa-upload-daily-news-mcp.json",
+  "args": {}
+ },
+ {
+  "name": "health",
+  "tool": "ateam_get_solution",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "view": "connectors_health"
+  }
+ },
+ {
+  "name": "widgets",
+  "tool": "ateam_get_widget_catalog",
+  "args": {
+   "solution_id": "personal-ai-assistant"
+  }
+ }
+]

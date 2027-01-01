@@ -1,0 +1,10 @@
+[
+ {
+  "name": "advisor",
+  "tool": "ateam_design_advisor",
+  "args": {
+   "design_state": {},
+   "goal": "A Personal AI Assistant with a secretary inside, as ONE solution and template. Usable two ways: someone's own workspace, or ONE shared workspace that every app user joins (each person's memories, reminders, mail, clients and settings stay their own). Skills: personal-assistant (memories, reminders, schedule, daily news), secretary (chat about clients, replies waiting for approval, customers, settings, guided setup on its own page), mail-handler (woken by each new client email to the person's OWN Gmail through an own_inbox trigger, drafts the reply, keeps it for the person's OK). Questions: 1) Who should the person talk to: one gateway skill that passes client work on to the secretary, or two user-facing skills with the router picking per message? 2) The assistant should offer the secretary lightly when the talk touches clients or work mail, also to someone who did not ask, and a yes opens the secretary's setup page. Is a line in the assistant's own skill text the right place, or does the platform's screen chip already lead there? 3) Who turns on the mail trigger, and does anything need the workspace owner? 4) Anything in this that breaks when many people share one workspace?"
+  }
+ }
+]

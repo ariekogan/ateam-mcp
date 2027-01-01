@@ -1,0 +1,62 @@
+[
+ {
+  "name": "pa-schedule",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "What's on my calendar today?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "sec-hello",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Hi Maya, I'm Noa, I run a small accounting office. What do you need from me to start?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "sec-mail",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "mail-handler",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "A new client mail arrived. messageId: test-msg-101, threadId: test-thr-101. From: Avi Levi <avi@levi-bakery.example>, owner of Levi Bakery. Subject: Annual report. Text: 'Hi Noa, when can we meet to close last year's annual report? Avi'. Gmail is not connected in this test, so use this text as the mail."
+  }
+ },
+ {
+  "name": "sec-waiting",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Are any replies waiting for my OK?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "pa-asks-mail",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Did any client write to me today?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "advisor",
+  "tool": "ateam_design_advisor",
+  "args": {
+   "design_state": {},
+   "goal": "A Personal AI Assistant with a secretary inside, as ONE solution and template. Usable two ways: someone's own workspace, or ONE shared workspace that every app user joins (each person's memories, reminders, mail, clients and settings stay their own). Skills: personal-assistant (memories, reminders, schedule, daily news), secretary (chat about clients, replies waiting for approval, customers, settings, guided setup on its own page), mail-handler (woken by each new client email to the person's OWN Gmail through an own_inbox trigger, drafts the reply, keeps it for the person's OK). Questions: 1) Who should the person talk to: one gateway skill that passes client work on to the secretary, or two user-facing skills with the router picking per message? 2) The assistant should offer the secretary lightly when the talk touches clients or work mail, also to someone who did not ask, and a yes opens the secretary's setup page. Is a line in the assistant's own skill text the right place, or does the platform's screen chip already lead there? 3) Who turns on the mail trigger, and does anything need the workspace owner? 4) Anything in this that breaks when many people share one workspace?"
+  }
+ }
+]

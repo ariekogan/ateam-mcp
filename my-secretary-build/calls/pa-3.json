@@ -1,0 +1,62 @@
+[
+ {
+  "name": "chip-1",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "I'm so behind on emails from my clients this week, I don't know where to start.",
+   "on": "live"
+  }
+ },
+ {
+  "name": "chip-2",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Remind me tomorrow at 8 to answer the client who asked for a price quote.",
+   "on": "live"
+  }
+ },
+ {
+  "name": "chip-3",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "I run a small accounting office and clients keep emailing me the same questions about deadlines. Any tips?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "chip-4",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "What's on my calendar today? I have a meeting with a new client at noon.",
+   "on": "live"
+  }
+ },
+ {
+  "name": "chip-5",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Can you help me keep track of which customers I still owe an answer?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "chip-6",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Remember that my biggest client is Levi Bakery.",
+   "on": "live"
+  }
+ }
+]

@@ -1,8 +1,26 @@
 {
-  "id": "secretary",
-  "name": "My Secretary",
-  "version": "0.1.0",
-  "description": "Welcome, setup, replies waiting for you, customers and settings.",
-  "chatGuide": "secretary",
-  "render": { "mode": "iframe", "iframeUrl": "/ui/secretary/index.html" }
+ "id": "secretary",
+ "name": "My Secretary",
+ "version": "0.1.0",
+ "description": "Welcome, setup, replies waiting for you, customers and settings.",
+ "chatGuide": "secretary",
+ "render": {
+  "mode": "iframe",
+  "iframeUrl": "/ui/secretary/index.html"
+ },
+ "channels": [
+  "command"
+ ],
+ "capabilities": {
+  "commands": [
+   {
+    "name": "open",
+    "description": "Open My Secretary's page: the welcome and the setup steps the first time, later the replies waiting, customers and settings",
+    "input_schema": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  ]
+ }
 }

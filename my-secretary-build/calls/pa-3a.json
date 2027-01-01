@@ -1,0 +1,32 @@
+[
+ {
+  "name": "chip-1",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "I'm so behind on emails from my clients this week, I don't know where to start.",
+   "on": "live"
+  }
+ },
+ {
+  "name": "chip-2",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Remind me tomorrow at 8 to answer the client who asked for a price quote.",
+   "on": "live"
+  }
+ },
+ {
+  "name": "chip-3",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "I run a small accounting office and clients keep emailing me the same questions about deadlines. Any tips?",
+   "on": "live"
+  }
+ }
+]

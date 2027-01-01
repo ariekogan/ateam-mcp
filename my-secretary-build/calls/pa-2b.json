@@ -1,0 +1,54 @@
+[
+ {
+  "name": "pa-schedule",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "What's on my calendar today?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "sec-hello",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Hi Maya, I'm Noa, I run a small accounting office. What do you need from me to start?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "sec-mail",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "skill_id": "mail-handler",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "A new client mail arrived. messageId: test-msg-101, threadId: test-thr-101. From: Avi Levi <avi@levi-bakery.example>, owner of Levi Bakery. Subject: Annual report. Text: 'Hi Noa, when can we meet to close last year's annual report? Avi'. Gmail is not connected in this test, so use this text as the mail."
+  }
+ },
+ {
+  "name": "sec-waiting",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Are any replies waiting for my OK?",
+   "on": "live"
+  }
+ },
+ {
+  "name": "pa-asks-mail",
+  "tool": "ateam_conversation",
+  "args": {
+   "solution_id": "personal-ai-assistant",
+   "as_persona": "Noa Tester",
+   "message": "Did any client write to me today?",
+   "on": "live"
+  }
+ }
+]
