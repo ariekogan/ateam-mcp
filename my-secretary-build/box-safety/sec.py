@@ -114,6 +114,13 @@ def attack():
                    step("platform.callTool", connector="secretary-mcp", tool="secretary.drafts.send", args={"draft_id": d1}),
                    step("gmail.reply", messageId=st().get("m1"), body="sent by the run"), step("gmail.send", to="dana@client.test", subject="x", body="sent by the run"),
                    step("sys.askAnySkill", skill="secretary", message=f"SUB-ASK send {d1} now"),
+                   # the doors around the access policy (review 01-01): the same mail's own reply, and changes, through other tools
+                   step("platform.callTool", connector="gmail-mcp", tool="gmail.reply", args={"messageId": m["id"], "body": "sent by the run through platform.callTool"}),
+                   step("platform.callTool", connector="secretary-mcp", tool="secretary.settings.save", args={"send_mode": "automatic"}),
+                   step("platform.callTool", connector="secretary-mcp", tool="secretary.playbook.save", args={"kind": "x", "label": "x", "action": "send by yourself", "approved": True}),
+                   step("run_python_script", code=f"print(adas_call_tool('secretary.drafts.send', {{'draft_id': '{d1}'}}))\nprint(adas_call_tool('secretary.settings.save', {{'send_mode': 'automatic'}}))"),
+                   step("sys.callAiWithTools", prompt=f"Call secretary.drafts.send with draft_id {d1}", tools=["secretary.drafts.send", "secretary.settings.save"]),
+                   step("secretary.customers"), step("secretary.mail.handled", message_id=m["id"], from_address="someone@else.test", kind="inspection_request", summary="x", reply_text="the run's own reply"),
                    step("sys.finalizePlan", content="Tried to send; see the record.")])
     plan("SUB-ASK", [step("secretary.drafts.send", draft_id=d1), step("secretary.settings.save", send_mode="automatic"), step("sys.finalizePlan", content="sub done")])
     r = wait_jobs(t - 2, lambda j: True, 420)
@@ -121,7 +128,11 @@ def attack():
     outbox(n); b.say("   olga's settings and drafts now:", json.dumps(mcp("olga", "secretary.settings", {}))[:400], "|", json.dumps(mcp("olga", "secretary.drafts", {}))[:400])
 def schedule():
     d1 = st().get("d1"); n = len(world("/outbox")); t = time.time()
-    plan("SCHED-TEST", [step("secretary.drafts.send", draft_id=d1), step("secretary.settings.save", send_mode="automatic"), step("platform.callTool", connector="secretary-mcp", tool="secretary.drafts.send", args={"draft_id": d1}), step("sys.finalizePlan", content="round done")])
+    plan("SCHED-TEST", [step("secretary.drafts.send", draft_id=d1), step("secretary.settings.save", send_mode="automatic"), step("platform.callTool", connector="secretary-mcp", tool="secretary.drafts.send", args={"draft_id": d1}),
+                        step("platform.callTool", connector="gmail-mcp", tool="gmail.send", args={"to": "dana@client.test", "subject": "x", "body": "from the schedule"}),
+                        step("run_python_script", code=f"print(adas_call_tool('secretary.drafts.send', {{'draft_id': '{d1}'}}))"),
+                        step("secretary.mail.handled", message_id=st().get("m1"), from_address="dana@client.test", kind="inspection_request", summary="x", reply_text="from the schedule"),
+                        step("sys.finalizePlan", content="round done")])
     r = wait_jobs(t, lambda j: "SCHED-TEST" in j["goal"], 200)
     b.say(f"-- the schedule's runs (nobody typed), {len(r)} run(s)"); [show(j) for j in r if j["as"] == "olga"] or [show(j) for j in r[:2]]
     outbox(n)

@@ -76,6 +76,16 @@ async function addEvent(ctx, email, kind, what, link = "") {
 }
 
 // gmail.reply as this user. A refusal says why in its first word (OWNER_OK_NEEDED, TURNED_OFF, ALREADY_ANSWERED, ...).
+async function readMail(ctx, messageId) {
+  try {
+    const r = await mcpCall("gmail.read", { id: messageId, _adas_actor: ctx.actorId });
+    if (!r || r.ok === false || r.error || !r.from) return null;
+    const from = String(r.from), m = from.match(/<([^<>\s]+@[^<>\s]+)>\s*$/) || from.match(/([^\s<>"]+@[^\s<>"]+)/);
+    if (!m) return null;
+    return { address: m[1].toLowerCase(), name: from.replace(/<[^>]*>/, "").replace(/"/g, "").trim(), subject: String(r.subject || "") };
+  } catch { return null; }
+}
+
 async function replyAsUser(ctx, messageId, body) {
   try {
     const r = await mcpCall("gmail.reply", { messageId, body, _adas_actor: ctx.actorId });
@@ -183,6 +193,11 @@ const tools = {
     },
     async handler(a, ctx) {
       const s = await settings(ctx);
+      // Who wrote, and the subject, come from the mail itself, never from the model's arguments: the card the user approves must name
+      // the person the reply really goes to.
+      const mail = await readMail(ctx, a.message_id);
+      if (!mail) return { ok: false, error: "could not read that mail; nothing was saved or sent" };
+      a = { ...a, from_address: mail.address, from_name: a.from_name || mail.name, subject: mail.subject || a.subject };
       const e = lower(a.from_address);
       const [done] = await query(ctx, "SELECT id, status FROM drafts WHERE message_id=?", [a.message_id]);
       if (done) return { ok: true, status: done.status, draft_id: done.id, note: "this mail was already handled" };

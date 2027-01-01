@@ -76,8 +76,9 @@ function ask(kind, payload) {
   });
 }
 window.addEventListener("message", (e) => {
+  if (e.source !== window.parent) return; // only the app that holds this page speaks to it
   const m = e.data && e.data.message, p = m && m.payload;
-  if (m && m.type === "init" && p && p.connectorId) CONNECTOR = p.connectorId;
+  if (m && m.type === "init" && p && p.connectorId && e.source === window.parent) CONNECTOR = p.connectorId;
   if (!m || m.type !== "mcp-result" || !p || !waiting[p.requestId]) return;
   let r = p.result;
   while (r && r.content && r.content[0] && typeof r.content[0].text === "string") { try { r = JSON.parse(r.content[0].text); } catch { r = { text: r.content[0].text }; } }
@@ -337,7 +338,8 @@ async function replies(out) {
     const bSend = el("button", { class: "btn" }, t().send), bChange = el("button", { class: "btn soft" }, t().change), bSkip = el("button", { class: "btn soft" }, t().skip);
     bSend.addEventListener("click", async () => {
       bSend.disabled = true;
-      if (!edit.hidden) { const c = await mine("secretary.drafts.change", { draft_id: d.id, text: edit.value }); if (!(c && c.ok)) { say.textContent = plain(c); bSend.disabled = false; return; } }
+      // A changed text is a new draft (an OK is for one exact text): send the new one, and keep it if sending fails.
+      if (!edit.hidden && edit.value !== d.text) { const c = await mine("secretary.drafts.change", { draft_id: d.id, text: edit.value }); if (!(c && c.ok && c.draft_id)) { say.textContent = plain(c); bSend.disabled = false; return; } d.id = c.draft_id; d.text = edit.value; }
       const a = await mine("secretary.drafts.send", { draft_id: d.id });
       if (a && a.ok) { say.textContent = t().sent; setTimeout(load, 900); } else { say.textContent = plain(a); bSend.disabled = false; }
     });
