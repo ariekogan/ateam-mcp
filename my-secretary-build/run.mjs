@@ -17,7 +17,7 @@ const client = new Client({ name: "my-secretary-build", version: "1.0.0" });
 await client.connect(transport);
 const text = (r) => (r.content || []).map((c) => c.text || "").join("\n");
 const scrub = (s) => s.split(key).join("<key>");
-const auth = await client.callTool({ name: "ateam_auth", arguments: { api_key: key } }, undefined, { timeout: 120000 });
+const auth = await client.callTool({ name: "ateam_auth", arguments: { api_key: key, ...(process.env.AUTH_TENANT ? { tenant: process.env.AUTH_TENANT } : {}), ...(process.env.AUTH_URL ? { url: process.env.AUTH_URL } : {}) } }, undefined, { timeout: 120000 });
 fs.writeFileSync(path.join(outDir, "00-auth.json"), scrub(text(auth)));
 console.log("auth:", scrub(text(auth)).slice(0, 300));
 let n = 1;
@@ -43,7 +43,7 @@ for (const c of calls) {
         if (/"chain_done"\s*:\s*true/.test(st)) break;
       }
       const full = text(await client.callTool({ name: "ateam_get_chain", arguments: { chain_id } }, undefined, { timeout: 120000 }));
-      out = out + "\n=== CHAIN ===\n" + full;
+      out = out + "\n=== STATUS ===\n" + st + "\n=== CHAIN ===\n" + full;
     }
   }
   catch (e) { out = "THROWN " + e.message; }

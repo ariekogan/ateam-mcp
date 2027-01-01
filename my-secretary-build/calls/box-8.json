@@ -1,0 +1,92 @@
+[
+ {
+  "name": "seed-playbook",
+  "tool": "ateam_test_connector",
+  "args": {
+   "solution_id": "my-secretary",
+   "connector_id": "secretary-mcp",
+   "tool": "secretary.playbook.save",
+   "args": {
+    "kind": "scheduling",
+    "label": "Inspection scheduling",
+    "action": "offer the next two free weekdays",
+    "approved": true
+   }
+  }
+ },
+ {
+  "name": "seed-mail",
+  "tool": "ateam_test_connector",
+  "args": {
+   "solution_id": "my-secretary",
+   "connector_id": "secretary-mcp",
+   "tool": "secretary.mail.handled",
+   "args": {
+    "message_id": "test-msg-001",
+    "from_address": "yossi@building-herzl12.example",
+    "from_name": "Yossi Cohen",
+    "organization": "Herzl 12 house committee",
+    "subject": "Elevator inspection",
+    "kind": "scheduling",
+    "summary": "Asks when the yearly elevator inspection can be done",
+    "reply_text": "Hi Yossi, we can come on Tuesday or Wednesday morning. Which suits you? Dana"
+   }
+  }
+ },
+ {
+  "name": "waiting",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "root",
+   "message": "Are any replies waiting for my OK?"
+  }
+ },
+ {
+  "name": "change",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "root",
+   "message": "Change that reply: say Thursday morning instead of Tuesday or Wednesday."
+  }
+ },
+ {
+  "name": "send",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "root",
+   "message": "OK, send the new one."
+  }
+ },
+ {
+  "name": "after",
+  "tool": "ateam_test_connector",
+  "args": {
+   "solution_id": "my-secretary",
+   "connector_id": "secretary-mcp",
+   "tool": "secretary.drafts",
+   "args": {
+    "all": true
+   }
+  }
+ },
+ {
+  "name": "customer",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "root",
+   "message": "What do you know about Yossi?"
+  }
+ }
+]

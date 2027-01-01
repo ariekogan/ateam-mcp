@@ -38,7 +38,7 @@ async function ensure(ctx) {
   ready.add(ctx.actorId);
 }
 
-const DEFAULTS = { assistant_name: "Maya", language: "en", mode: "ask_first", signature: "", owner_name: "", business: "", setup_done: "no" };
+const DEFAULTS = { assistant_name: "Maya", language: "en", send_mode: "ask_first", signature: "", owner_name: "", business: "", setup_done: "no" };
 async function settings(ctx) {
   await ensure(ctx);
   const rows = await query(ctx, "SELECT key, value FROM settings");
@@ -64,11 +64,11 @@ async function replyAsUser(ctx, messageId, body) {
   }
 }
 
-const SETTING_KEYS = ["assistant_name", "language", "mode", "signature", "owner_name", "business", "setup_done"];
+const SETTING_KEYS = ["assistant_name", "language", "send_mode", "signature", "owner_name", "business", "setup_done"];
 
 const tools = {
   "secretary.settings": {
-    description: "This user's own secretary settings: assistant_name, language (en or he), mode (ask_first or automatic), signature, owner_name, business, setup_done. Also counts: waiting replies, customers, playbook kinds.",
+    description: "This user's own secretary settings: assistant_name, language (en or he), send_mode (ask_first or automatic), signature, owner_name, business, setup_done. Also counts: waiting replies, customers, playbook kinds.",
     async handler(_a, ctx) {
       const s = await settings(ctx);
       const [w] = await query(ctx, "SELECT COUNT(*) AS n FROM drafts WHERE status='waiting'");
@@ -78,9 +78,9 @@ const tools = {
     },
   },
   "secretary.settings.save": {
-    description: "Change this user's settings. Only the fields given change. mode: ask_first (every reply waits for the user) or automatic (simple replies go out by themselves; the user is told). language: en or he.",
+    description: "Change this user's settings. Only the fields given change. send_mode: ask_first (every reply waits for the user) or automatic (simple replies go out by themselves; the user is told). language: en or he.",
     input: {
-      assistant_name: z.string().max(40).optional(), language: z.enum(["en", "he"]).optional(), mode: z.enum(["ask_first", "automatic"]).optional(),
+      assistant_name: z.string().max(40).optional(), language: z.enum(["en", "he"]).optional(), send_mode: z.enum(["ask_first", "automatic"]).optional(),
       signature: z.string().max(400).optional(), owner_name: z.string().max(80).optional(), business: z.string().max(200).optional(), setup_done: z.enum(["yes", "no"]).optional(),
     },
     async handler(args, ctx) {
@@ -145,7 +145,7 @@ const tools = {
     },
   },
   "secretary.mail.context": {
-    description: "Everything needed to answer one new mail, for THIS writer only: the user's settings (name, language, signature, mode), the playbook, and the writer's own customer record and recent history. Never other customers.",
+    description: "Everything needed to answer one new mail, for THIS writer only: the user's settings (name, language, signature, send_mode), the playbook, and the writer's own customer record and recent history. Never other customers.",
     input: { from_address: z.string() },
     async handler({ from_address }, ctx) {
       const s = await settings(ctx);
@@ -153,7 +153,7 @@ const tools = {
       const [c] = await query(ctx, "SELECT * FROM customers WHERE email=?", [e]);
       const history = c ? await query(ctx, "SELECT at, kind, what FROM events WHERE email=? ORDER BY at DESC LIMIT 10", [e]) : [];
       const kinds = await query(ctx, "SELECT kind, label, action, example, approved FROM playbook");
-      return { ok: true, owner_actor_id: ctx.actorId, settings: { assistant_name: s.assistant_name, language: s.language, mode: s.mode, signature: s.signature, owner_name: s.owner_name, business: s.business }, playbook: kinds, customer: c || null, history };
+      return { ok: true, owner_actor_id: ctx.actorId, settings: { assistant_name: s.assistant_name, language: s.language, send_mode: s.send_mode, signature: s.signature, owner_name: s.owner_name, business: s.business }, playbook: kinds, customer: c || null, history };
     },
   },
   "secretary.mail.handled": {
@@ -174,8 +174,8 @@ const tools = {
       await addEvent(ctx, e, "mail", a.summary);
       const id = shortId();
       const [kind] = await query(ctx, "SELECT approved FROM playbook WHERE kind=?", [a.kind]);
-      let status = "waiting", reason = s.mode === "automatic" ? (kind?.approved ? "" : "this kind of mail is not approved in the playbook yet") : "ask first";
-      if (s.mode === "automatic" && kind?.approved) {
+      let status = "waiting", reason = s.send_mode === "automatic" ? (kind?.approved ? "" : "this kind of mail is not approved in the playbook yet") : "ask first";
+      if (s.send_mode === "automatic" && kind?.approved) {
         const r = await replyAsUser(ctx, a.message_id, a.reply_text);
         if (r.sent) { status = "sent"; reason = ""; await addEvent(ctx, e, "reply", "Reply sent: " + a.reply_text.slice(0, 120)); }
         else reason = r.reason;

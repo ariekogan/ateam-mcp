@@ -1,0 +1,62 @@
+[
+ {
+  "name": "hello",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "as_persona": "Dana Inspector",
+   "on": "live",
+   "wait_for": "root",
+   "message": "Hi, what can you do for me?"
+  }
+ },
+ {
+  "name": "settings",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "as_persona": "Dana Inspector",
+   "on": "live",
+   "wait_for": "root",
+   "message": "Please call me Dana, I run an elevator inspection business called Dana Lifts, and answer me in Hebrew from now on."
+  }
+ },
+ {
+  "name": "playbook",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "as_persona": "Dana Inspector",
+   "on": "live",
+   "wait_for": "root",
+   "message": "Add a kind of mail to my playbook: clients asking to schedule an inspection, offer them the next two free weekdays. It's OK to answer those without asking me."
+  }
+ },
+ {
+  "name": "drafts",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "as_persona": "Dana Inspector",
+   "on": "live",
+   "wait_for": "root",
+   "message": "Are any replies waiting for my OK?"
+  }
+ },
+ {
+  "name": "hebrew",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "as_persona": "Dana Inspector",
+   "on": "live",
+   "wait_for": "root",
+   "message": "מה ההגדרות שלי עכשיו?"
+  }
+ }
+]

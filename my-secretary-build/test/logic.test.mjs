@@ -31,14 +31,14 @@ const client = new Client({ name: "t", version: "1" });
 await client.connect(new StdioClientTransport({ command: "node", args: ["server.js"], cwd: CONN,
   env: { ...process.env, ADAS_SDK_URL: `http://127.0.0.1:${gw.address().port}/mcp`, ADAS_TENANT: "t" }, stderr: "ignore" }));
 const call = async (actor, name, args = {}) => {
-  const r = await client.request({ method: "tools/call", params: { name, arguments: args, _meta: { _adas_actor: actor, _adas_skill: "mail-handler" } } },
+  const r = await client.request({ method: "tools/call", params: { name, arguments: { jobId: "job_x", iteration: 1, mode: "worker", ...args }, _meta: { _adas_actor: actor, _adas_skill: "mail-handler" } } },
     (await import(req.resolve("@modelcontextprotocol/sdk/types.js"))).CallToolResultSchema);
   return JSON.parse(r.content[0].text);
 };
 const mail = (id, from, kind) => ({ message_id: id, from_address: from, from_name: "Client", kind, summary: "asks for a date", reply_text: "Dear client, Tuesday works." });
 
 test("ask first keeps a draft and sends nothing", async () => {
-  await call("dana", "secretary.settings.save", { owner_name: "Dana", language: "he", mode: "ask_first" });
+  await call("dana", "secretary.settings.save", { owner_name: "Dana", language: "he", send_mode: "ask_first" });
   await call("dana", "secretary.playbook.save", { kind: "scheduling", label: "Scheduling", action: "offer dates", approved: true });
   const r = await call("dana", "secretary.mail.handled", mail("m1", "A@x.com", "scheduling"));
   assert.equal(r.status, "waiting"); assert.match(r.draft_id, /^D-/); assert.equal(sent.length, 0);
@@ -64,7 +64,7 @@ test("send, change, drop by id", async () => {
   assert.equal(sent.length, 1);
 });
 test("automatic sends only approved kinds", async () => {
-  await call("dana", "secretary.settings.save", { mode: "automatic" });
+  await call("dana", "secretary.settings.save", { send_mode: "automatic" });
   const a = await call("dana", "secretary.mail.handled", mail("m3", "c@x.com", "scheduling"));
   assert.equal(a.status, "sent"); assert.equal(sent.length, 2);
   const b = await call("dana", "secretary.mail.handled", mail("m4", "c@x.com", "complaint"));

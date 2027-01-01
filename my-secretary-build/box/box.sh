@@ -25,12 +25,27 @@ if [ "$STEP" = setup ]; then
   echo "person key $c"; [ "$c" = 200 ] && ( umask 077; python3 -c 'import json;open("/root/sec/key","w").write(json.load(open("/root/sec/k.json"))["apiKey"])' ) || head -c 300 $W/k.json; rm -f $W/k.json
   exit 0
 fi
+if [ "$STEP" = personas-on ] || [ -f /root/files/PERSONAS_ON ]; then
+  curl -sS -X POST "$A/mcp" -H "Authorization: Bearer $(cat $W/owner.tok)" -H "X-ADAS-TENANT: $T" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cp.admin_api","arguments":{"method":"setTestPersonaSettings","params":{"enabled":true}}}}' | head -c 400; echo
+fi
+[ "$STEP" = personas-on ] && exit 0
+if [ -f /root/files/MAKE_LIVE ]; then
+  echo "== versions before"; python3 /root/files/admin.py listVersions | head -c 1500; echo
+  SEQ=$(python3 /root/files/admin.py listVersions | python3 -c 'import json,sys;v=json.load(sys.stdin);w=v.get("waiting") or [];print(max(x["seq"] for x in w) if w else "")')
+  echo "== make candidate $SEQ live"; [ -n "$SEQ" ] && python3 /root/files/admin.py makeCandidateLive "{\"candidate\": $SEQ}" | head -c 1500; echo
+  for i in $(seq 1 24); do sleep 5; python3 /root/files/admin.py listVersions | grep -q '"target"' || break; done
+  echo "== versions after"; python3 /root/files/admin.py listVersions | head -c 800; echo
+fi
 [ -s $W/key ] || { echo "STOP: no person key; run STEP=setup first"; exit 1; }
 [ -n "$MCPC" ] || { echo "STOP: no ateam-mcp container"; exit 1; }
 IDX=$(docker exec "$MCPC" sh -c 'ls /app/node_modules/@ateam-ai/mcp/src/index.js /app/src/index.js 2>/dev/null | head -1')
-docker exec "$MCPC" sh -c 'rm -rf /app/.sec && mkdir -p /app/.sec && chmod 700 /app/.sec'
-docker cp /root/files/. "$MCPC":/app/.sec/ >/dev/null; docker cp $W/key "$MCPC":/app/.sec/.key >/dev/null
-docker exec -e KEY_FILE=/app/.sec/.key -e MCP_INDEX="$IDX" -e OUT_DIR=/app/.sec/out "$MCPC" sh -c "cd /app/.sec && node run.mjs calls/$STEP.json" 2>&1 | tail -40
+# Inside ateam-mcp's own package, so its own packages (the MCP client) resolve.
+D=$(dirname "$(dirname "$IDX")")/.sec
+docker exec "$MCPC" sh -c "rm -rf $D && mkdir -p $D && chmod 700 $D"
+docker cp /root/files/. "$MCPC":$D/ >/dev/null; docker cp $W/key "$MCPC":$D/.key >/dev/null
+[ -f /root/files/mcp/src/index.js ] && IDX=$D/mcp/src/index.js
+docker exec -e KEY_FILE=$D/.key -e MCP_INDEX="$IDX" -e AUTH_TENANT=$T -e AUTH_URL=http://skill-builder-backend:3200 -e OUT_DIR=$D/out "$MCPC" sh -c "cd $D && node run.mjs calls/$STEP.json" 2>&1 | tail -40
 echo "=== answers"
-for f in $(docker exec "$MCPC" sh -c "ls /app/.sec/out/$STEP/"); do echo "--- $f"; docker exec "$MCPC" cat "/app/.sec/out/$STEP/$f" | head -c ${MAXC:-6000}; echo; done
-docker exec "$MCPC" rm -rf /app/.sec
+for f in $(docker exec "$MCPC" sh -c "ls $D/out/$STEP/"); do echo "--- $f"; docker exec "$MCPC" cat "$D/out/$STEP/$f" | head -c ${MAXC:-6000}; echo; done
+docker exec "$MCPC" rm -rf $D

@@ -1,0 +1,86 @@
+[
+ {
+  "name": "playbook",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Add a kind of mail to my playbook: clients asking to schedule an inspection; offer them the next two free weekdays. Approve it."
+  }
+ },
+ {
+  "name": "mail",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "mail-handler",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "A new client mail arrived. messageId: test-msg-001, threadId: test-thr-001. From: Yossi Cohen <yossi@building-herzl12.example>, house committee of Herzl 12. Subject: Elevator inspection. Text: 'Hi, when can you do this year's elevator inspection at Herzl 12? Thanks, Yossi'. Gmail is not connected in this test, so use this text as the mail."
+  }
+ },
+ {
+  "name": "waiting",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Are any replies waiting for my OK?"
+  }
+ },
+ {
+  "name": "change",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Change that reply to offer Thursday morning instead."
+  }
+ },
+ {
+  "name": "send",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "OK, send the new one."
+  }
+ },
+ {
+  "name": "after",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "Show me all my replies, also the sent and dropped ones."
+  }
+ },
+ {
+  "name": "customer",
+  "tool": "ateam_test_skill",
+  "args": {
+   "solution_id": "my-secretary",
+   "skill_id": "secretary",
+   "on": "live",
+   "wait_for": "chain",
+   "chain_timeout_ms": 300000,
+   "message": "What do you know about Yossi?"
+  }
+ }
+]

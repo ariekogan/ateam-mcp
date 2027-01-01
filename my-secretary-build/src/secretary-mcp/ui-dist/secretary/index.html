@@ -252,10 +252,10 @@ async function settingsTab() {
   const say = el("div", { class: "say" });
   const save = el("button", { class: "btn" }, t().save);
   save.addEventListener("click", async () => {
-    const a = await mine("secretary.settings.save", { assistant_name: f.assistant_name.value.trim() || "Maya", language: f.language.value, mode: f.mode.value, signature: f.signature.value, owner_name: f.owner_name.value, business: f.business.value });
+    const a = await mine("secretary.settings.save", { assistant_name: f.assistant_name.value.trim() || "Maya", language: f.language.value, send_mode: f.send_mode.value, signature: f.signature.value, owner_name: f.owner_name.value, business: f.business.value });
     say.textContent = a && a.ok ? t().saved : (a && a.error) || ""; if (a && a.ok) setTimeout(load, 600);
   });
-  main.append(card(...field("assistant_name", t().name, el("input", { dir: "auto" })), ...field("language", t().language, lng), ...field("mode", t().mode, mode), el("p", { class: "muted", text: t().auto_note }),
+  main.append(card(...field("assistant_name", t().name, el("input", { dir: "auto" })), ...field("language", t().language, lng), ...field("send_mode", t().mode, mode), el("p", { class: "muted", text: t().auto_note }),
     ...field("owner_name", t().owner, el("input", { dir: "auto" })), ...field("business", t().business, el("input", { dir: "auto" })), ...field("signature", t().sig, el("textarea", { dir: "auto", rows: "3" })), say, el("div", { class: "right" }, save)));
 }
 

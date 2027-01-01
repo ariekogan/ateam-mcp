@@ -1,0 +1,1 @@
+[{"name": "chat-hello", "tool": "ateam_conversation", "args": {"solution_id": "my-secretary", "as_persona": "Dana Inspector", "message": "Hi, what can you do for me?", "on": "live"}}]
