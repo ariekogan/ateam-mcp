@@ -33,6 +33,18 @@ for (const c of calls) {
       if (!m || tries > 20) break;
       args = { ...args, request_id: m[1] || m[2] }; await new Promise((ok) => setTimeout(ok, 5000));
     }
+    // A chat answers a chain_id at once: wait for the chain, then read it whole.
+    const cm = c.tool === "ateam_conversation" && /"chain_id"\s*:\s*"([^"]+)"/.exec(out);
+    if (cm) {
+      const chain_id = cm[1]; let st = "";
+      for (let i = 0; i < 120; i++) {
+        await new Promise((ok) => setTimeout(ok, 3000));
+        st = text(await client.callTool({ name: "ateam_chain_status", arguments: { chain_id } }, undefined, { timeout: 120000 }));
+        if (/"chain_done"\s*:\s*true/.test(st)) break;
+      }
+      const full = text(await client.callTool({ name: "ateam_get_chain", arguments: { chain_id } }, undefined, { timeout: 120000 }));
+      out = out + "\n=== CHAIN ===\n" + full;
+    }
   }
   catch (e) { out = "THROWN " + e.message; }
   out = scrub(out);
