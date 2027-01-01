@@ -8,6 +8,9 @@ const tok = JSON.parse(fs.readFileSync("/oi/people.json", "utf8"))[WHO].token, t
 const flat = (s) => String(s || "").replace(/\s+/g, " ").trim(), log = (...a) => console.log(`[${WHO}]`, ...a);
 const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP accounts.google.com ${WORLD}`] });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, ignoreHTTPSErrors: true, colorScheme: "light" });
+// The shared sign-in return address of the test boxes does not know this box's sign-in (no public certificate): hand the return
+// straight to this box's own app, exactly as the shared address would have.
+await ctx.route(/^https:\/\/oauth\.dev-n\.ateam-ai\.com\//, (r) => r.fulfill({ status: 302, headers: { location: r.request().url().replace(/^https:\/\/oauth\.dev-n\.ateam-ai\.com/, APP) } }));
 const page = await ctx.newPage(); fs.mkdirSync("/pw/shots", { recursive: true }); let n = 0;
 const shot = (p = page) => p.screenshot({ path: `/pw/shots/sec-${WHO}-${DO}-${++n}.png` });
 const t0 = Date.now();
@@ -23,12 +26,18 @@ try {
     log("email row:", flat(await row.innerText()));
     const [popup] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), btn.click()]);
     await popup.waitForSelector(`[data-account="${ACCOUNT}"]`, { timeout: 40000 }); log("a sign-in window opened:", new URL(popup.url()).host); await shot(popup);
-    await popup.click(`[data-account="${ACCOUNT}"]`); await popup.waitForEvent("close", { timeout: 40000 }).catch(() => log("the window did not close by itself"));
+    await popup.click(`[data-account="${ACCOUNT}"]`);
+    await popup.waitForEvent("close", { timeout: 40000 }).catch(async () => { log("the window did not close by itself; it is at", popup.url().replace(/code=[^&]+/, "code=…"), "| it shows:", flat(await popup.locator("body").innerText().catch(() => "")).slice(0, 300)); await shot(popup); });
     for (let i = 0; i < 30 && !/Start/.test(await row.innerText().catch(() => "")); i++) await page.waitForTimeout(1000);
     log("after signing in:", flat(await row.innerText())); await shot();
     await row.locator("button", { hasText: "Start" }).click();
     for (let i = 0; i < 30 && !/Working for you/.test(await f.locator("#status").innerText().catch(() => "")); i++) await page.waitForTimeout(1000);
     log("after Start, the header says:", flat(await f.locator("#status").innerText())); await shot();
+  } else if (DO === "look") {
+    await f.locator("#tabs button").nth(1).click(); await page.waitForTimeout(2500);
+    const cards = f.locator(".card", { has: f.locator("button", { hasText: /^Send$/ }) });
+    for (let i = 0; i < await cards.count(); i++) log(`waiting reply ${i + 1} as the page shows it:`, flat(await cards.nth(i).innerText()).slice(0, 260));
+    await shot();
   } else if (DO === "send") {
     await f.locator("#tabs button").nth(1).click(); await page.waitForTimeout(2500);
     const card = f.locator(".card", { has: f.locator("button", { hasText: /^Send$/ }) }).first();

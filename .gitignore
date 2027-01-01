@@ -5,3 +5,4 @@ node_modules/
 .mcpregistry_*
 .npmignore
 .claude/
+__pycache__/

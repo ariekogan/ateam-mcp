@@ -115,7 +115,7 @@ const T = {
     s4: "Learn from your mail", s4d: "I read your recent emails and suggest what to do with each kind", learnTxt: "Please read my recent emails and suggest my playbook.",
     askMe: "Ask me anything", askEx: "“Who hasn't paid yet?”",
     noReplies: "No replies wait for you.", noRepliesSub: "When a client writes, my reply waits here until you send it.",
-    send: "Send", change: "Change", skip: "Skip", save: "Save", sent: "Sent", to: "To", newKind: "New kind of mail: you haven't approved it yet", why: "Waiting because",
+    send: "Send", change: "Change", skip: "Skip", save: "Save", sent: "Sent", to: "To", newKind: "New kind of mail: you haven't approved it yet", notSent: "The last try to send it did not go through. Press Send to try again.", readOther: "I also looked at another client's mail here. Read this reply before you send it.",
     search: "Find a customer", none: "No customers yet.", noneSub: "I add them here by myself from your mail.", byself: "I add customers by myself from your mail.",
     docs: (n) => `${n} ${n === 1 ? "document" : "documents"}`, back: "Back",
     pbTitle: "What I do with each kind of mail", pbSub: "I learn these from your mail. Say OK and I follow them.", pbNone: "Nothing learned yet.", pbNoneSub: "Connect your email on Home, then I learn what kind of mail you get.",
@@ -142,7 +142,7 @@ const T = {
     s4: "ללמוד מהמייל שלך", s4d: "אני קוראת את המיילים האחרונים ומציעה מה לעשות עם כל סוג", learnTxt: "תקראי בבקשה את המיילים האחרונים שלי ותציעי לי ספר עבודה.",
     askMe: "אפשר לשאול אותי הכול", askEx: "„מי עוד לא שילם?”",
     noReplies: "אין תשובות שמחכות לך.", noRepliesSub: "כשלקוח כותב, התשובה שלי מחכה כאן לאישור שלך.",
-    send: "לשלוח", change: "לשנות", skip: "לדלג", save: "לשמור", sent: "נשלח", to: "אל", newKind: "סוג מייל חדש: עוד לא אושר", why: "מחכה כי",
+    send: "לשלוח", change: "לשנות", skip: "לדלג", save: "לשמור", sent: "נשלח", to: "אל", newKind: "סוג מייל חדש: עוד לא אושר", notSent: "הניסיון האחרון לשלוח לא הצליח. אפשר ללחוץ על לשלוח שוב.", readOther: "כאן הסתכלתי גם על מייל של לקוח אחר. כדאי לקרוא את התשובה לפני השליחה.",
     search: "חיפוש לקוח", none: "עדיין אין לקוחות.", noneSub: "אני מוסיפה אותם כאן לבד מתוך המיילים.", byself: "אני מוסיפה לקוחות לבד מתוך המיילים.",
     docs: (n) => `${n} מסמכים`, back: "חזרה",
     pbTitle: "מה אני עושה עם כל סוג מייל", pbSub: "אני לומדת את זה מהמיילים שלך. אחרי אישור, אפעל כך.", pbNone: "עוד לא למדתי כלום.", pbNoneSub: "אחרי חיבור המייל בדף הבית, אלמד אילו מיילים מגיעים אליך.",
@@ -200,22 +200,25 @@ async function load() {
   const boxRead = inbox(); // both reads at once
   try { r = await mine("secretary.settings"); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
   if (!(r && r.ok !== false && r.settings && r.counts)) {
+    // What the last opening showed is never left on screen unconfirmed: it may not even be this person's.
+    if (state.cached) { state.cached = false; S = null; try { sessionStorage.removeItem(CACHE); } catch {} }
     if (!S && ++loads <= 6) { setTimeout(load, [500, 1000, 1500, 2500, 4000, 6000][loads - 1]); return; } // my part may still be starting
     if (!S) showError("");
     return;
   }
-  loads = 0;
+  loads = 0; state.cached = false;
   S = r.settings; state.waitingCount = r.counts.waiting_replies || 0; state.counts = r.counts;
   await boxRead; state.fresh = Date.now();
   if (!langPicked && S.language && S.language !== lang) setLang(S.language); else { drawHeader(); drawTabs(); draw(); }
   saveCache();
 }
-// What the page showed last time, so it can draw at once on the next opening (then the real read replaces it).
+// What the page showed last time in this tab, so it can draw at once on the next opening (then the real read replaces it, and a
+// failed read removes it). Kept for this tab only, never for the next person on a shared computer.
 const CACHE = "maya-page:" + location.pathname;
-function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify({ S, counts: state.counts, waitingCount: state.waitingCount, box: state.box, listener: state.listener, gmailReady: state.gmailReady, mailOn: state.mailOn })); } catch {} }
+function saveCache() { try { sessionStorage.setItem(CACHE, JSON.stringify({ S, counts: state.counts, waitingCount: state.waitingCount, box: state.box, listener: state.listener, gmailReady: state.gmailReady, mailOn: state.mailOn })); } catch {} }
 function fromCache() {
-  try { const c = JSON.parse(localStorage.getItem(CACHE) || "null"); if (!c || !c.S) return false;
-    S = c.S; Object.assign(state, { counts: c.counts, waitingCount: c.waitingCount, box: c.box, listener: c.listener, gmailReady: c.gmailReady, mailOn: c.mailOn, inboxError: "", fresh: Date.now() });
+  try { const c = JSON.parse(sessionStorage.getItem(CACHE) || "null"); if (!c || !c.S) return false;
+    S = c.S; Object.assign(state, { counts: c.counts, waitingCount: c.waitingCount, box: c.box, listener: c.listener, gmailReady: c.gmailReady, mailOn: c.mailOn, inboxError: "", fresh: Date.now(), cached: true });
     return true; } catch { return false; }
 }
 // The person's own Gmail and whether Maya reads it (the platform's own-inbox door).
@@ -345,10 +348,10 @@ async function replies(out) {
     });
     bChange.addEventListener("click", () => { edit.hidden = false; text.hidden = true; bChange.hidden = true; edit.focus(); });
     bSkip.addEventListener("click", async () => { bSkip.disabled = true; await mine("secretary.drafts.drop", { draft_id: d.id }); load(); });
-    const why = d.reason && d.reason !== "ask first" ? (/kind|approv/i.test(d.reason) ? t().newKind : `${t().why}: ${d.reason}`) : null;
+    const why = d.reason && !["ask first", "changed by the user"].includes(d.reason) ? (/another client/i.test(d.reason) ? t().readOther : /kind|approv/i.test(d.reason) ? t().newKind : plain(d.reason, t().notSent)) : null;
     out.append(card(why ? el("span", { class: "why", dir: "auto", text: why }) : null,
       el("h2", { dir: "auto", text: d.subject || d.summary || d.name || d.email }),
-      el("div", { class: "sub", dir: "auto", text: [d.name || d.email, when(d.created_at)].filter(Boolean).join(" · ") }),
+      el("div", { class: "sub", dir: "auto", text: [d.name && d.name !== d.email ? d.name : "", d.email, when(d.created_at)].filter(Boolean).join(" · ") }),
       text, edit, say, el("div", { class: "btns" }, bSend, bChange, bSkip)));
   }
 }

@@ -30,8 +30,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS customers (email TEXT PRIMARY KEY, name TEXT, organization TEXT, place TEXT, phone TEXT, notes TEXT DEFAULT '', open_item TEXT DEFAULT '', last_mail_at TEXT, docs INTEGER DEFAULT 0, updated_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, email TEXT, at TEXT, kind TEXT, what TEXT, link TEXT)`,
   `CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, message_id TEXT, email TEXT, name TEXT, subject TEXT, kind TEXT, summary TEXT, text TEXT, status TEXT, reason TEXT, created_at TEXT, done_at TEXT)`,
+  // The mails a mail run asked about (secretary.mail.context) since its last hand-over. A person's mail runs go one at a time, so a
+  // second id here means this run read another client's mail: its reply then never goes out by itself.
+  `CREATE TABLE IF NOT EXISTS asked (message_id TEXT PRIMARY KEY, at TEXT)`,
 ];
-const TABLES = ["settings", "playbook", "customers", "events", "drafts"];
+const TABLES = ["settings", "playbook", "customers", "events", "drafts", "asked"];
 const ready = new Set();
 // One trip when the tables are there (every open after the first): ask which exist, create only the missing ones.
 async function ensure(ctx) {
@@ -76,19 +79,40 @@ async function addEvent(ctx, email, kind, what, link = "") {
 }
 
 // gmail.reply as this user. A refusal says why in its first word (OWNER_OK_NEEDED, TURNED_OFF, ALREADY_ANSWERED, ...).
+// The one clear mailbox of a From header, or '' (the same reading as the platform's mail connector: an address inside the display
+// name or a comment is text the sender wrote; two addresses, or one with text around it, are not one clear mailbox).
+const ADDR = /^[^@\s<>",;()[\]:]+@[^@\s<>",;()[\]:]+$/;
+function singleMailbox(value) {
+  let s = String(value || "").trim();
+  if (!s) return "";
+  s = s.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\([^)]*\)/g, "");
+  const angles = s.match(/<[^<>]*>/g) || [];
+  if (angles.length > 1) return "";
+  if (angles.length === 1) {
+    const before = s.slice(0, s.indexOf("<")).trim(), after = s.slice(s.indexOf("<") + angles[0].length).trim();
+    if (after || /[,;:]/.test(before.replace(/""/g, ""))) return "";
+    const a = angles[0].slice(1, -1).trim();
+    return ADDR.test(a) ? a.toLowerCase() : "";
+  }
+  return ADDR.test(s) ? s.toLowerCase() : "";
+}
+
+// Who wrote one mail, read from the mail itself: { address, name, subject }, { unclear: true } when its From is not one clear mailbox,
+// or null when it cannot be read.
 async function readMail(ctx, messageId) {
   try {
     const r = await mcpCall("gmail.read", { id: messageId, _adas_actor: ctx.actorId });
     if (!r || r.ok === false || r.error || !r.from) return null;
-    const from = String(r.from), m = from.match(/<([^<>\s]+@[^<>\s]+)>\s*$/) || from.match(/([^\s<>"]+@[^\s<>"]+)/);
-    if (!m) return null;
-    return { address: m[1].toLowerCase(), name: from.replace(/<[^>]*>/, "").replace(/"/g, "").trim(), subject: String(r.subject || "") };
+    const from = String(r.from), address = singleMailbox(from);
+    if (!address) return { unclear: true, from, subject: String(r.subject || "") };
+    const m = from.match(/^\s*"((?:[^"\\]|\\.)*)"/) || from.match(/^\s*([^<"]+?)\s*</);
+    return { address, name: m ? m[1].replace(/\\(.)/g, "$1").trim() : "", subject: String(r.subject || "") };
   } catch { return null; }
 }
 
-async function replyAsUser(ctx, messageId, body) {
+async function replyAsUser(ctx, messageId, body, to) {
   try {
-    const r = await mcpCall("gmail.reply", { messageId, body, _adas_actor: ctx.actorId });
+    const r = await mcpCall("gmail.reply", { messageId, body, ...(to ? { to } : {}), _adas_actor: ctx.actorId });
     if (r?.ok === false || r?.error) return { sent: false, reason: String(r.error || r.reason || "refused") };
     return { sent: true };
   } catch (e) {
@@ -175,20 +199,25 @@ const tools = {
   },
   "secretary.mail.context": {
     description: "Everything needed to answer one new mail, for THIS writer only: the user's settings (name, language, signature, send_mode), the playbook, and the writer's own customer record and recent history. Never other customers.",
-    input: { from_address: z.string() },
-    async handler({ from_address }, ctx) {
+    input: { message_id: z.string() },
+    async handler({ message_id }, ctx) {
       const s = await settings(ctx);
-      const e = lower(from_address);
+      // The writer comes from the mail, never from the model: this run may see only its own client.
+      const mail = await readMail(ctx, message_id);
+      if (!mail) return { ok: false, error: "could not read that mail" };
+      if (mail.unclear) return { ok: false, error: "this mail has no single clear sender address; it is left for the user" };
+      const e = mail.address;
+      await exec(ctx, "INSERT OR REPLACE INTO asked(message_id, at) VALUES(?,?)", [message_id, now()]);
       const [c] = await query(ctx, "SELECT * FROM customers WHERE email=?", [e]);
       const history = c ? await query(ctx, "SELECT at, kind, what FROM events WHERE email=? ORDER BY at DESC LIMIT 10", [e]) : [];
       const kinds = await query(ctx, "SELECT kind, label, action, example, approved FROM playbook");
-      return { ok: true, owner_actor_id: ctx.actorId, settings: { assistant_name: s.assistant_name, language: s.language, send_mode: s.send_mode, signature: s.signature, owner_name: s.owner_name, business: s.business }, playbook: kinds, customer: c || null, history };
+      return { ok: true, owner_actor_id: ctx.actorId, writer: { address: e, name: mail.name }, settings: { assistant_name: s.assistant_name, language: s.language, send_mode: s.send_mode, signature: s.signature, owner_name: s.owner_name, business: s.business }, playbook: kinds, customer: c || null, history };
     },
   },
   "secretary.mail.handled": {
     description: "Hand over the prepared answer to one new client mail. This tool keeps the customer card up to date and then EITHER sends the reply from the user's Gmail (when the user chose automatic and the kind is approved in the playbook) OR keeps it as a waiting draft for the user. It answers status sent or waiting, the draft id, and the reason. Call it once per mail, with the reply text exactly as the client should read it.",
     input: {
-      message_id: z.string(), from_address: z.string(), from_name: z.string().optional(), organization: z.string().optional(), place: z.string().optional(),
+      message_id: z.string(), from_address: z.string().optional(), from_name: z.string().optional(), organization: z.string().optional(), place: z.string().optional(),
       subject: z.string().optional(), kind: z.string(), summary: z.string().max(300), reply_text: z.string().min(1).max(8000), open_item: z.string().optional(),
     },
     async handler(a, ctx) {
@@ -197,7 +226,11 @@ const tools = {
       // the person the reply really goes to.
       const mail = await readMail(ctx, a.message_id);
       if (!mail) return { ok: false, error: "could not read that mail; nothing was saved or sent" };
-      a = { ...a, from_address: mail.address, from_name: a.from_name || mail.name, subject: mail.subject || a.subject };
+      if (mail.unclear) {
+        await addEvent(ctx, "", "mail", `Not answered: a mail with no single clear sender (${mail.from.slice(0, 120)}), subject "${mail.subject.slice(0, 80)}". Look at it in Gmail.`);
+        return { ok: false, error: "this mail has no single clear sender address; nothing was saved or sent, the user is told" };
+      }
+      a = { ...a, from_address: mail.address, from_name: mail.name, subject: mail.subject || a.subject };
       const e = lower(a.from_address);
       const [done] = await query(ctx, "SELECT id, status FROM drafts WHERE message_id=?", [a.message_id]);
       if (done) return { ok: true, status: done.status, draft_id: done.id, note: "this mail was already handled" };
@@ -208,8 +241,11 @@ const tools = {
       await addEvent(ctx, e, "mail", a.summary);
       const id = shortId();
       const [kind] = await query(ctx, "SELECT approved FROM playbook WHERE kind=?", [a.kind]);
-      let status = "waiting", reason = s.send_mode === "automatic" ? (kind?.approved ? "" : "this kind of mail is not approved in the playbook yet") : "ask first";
-      if (s.send_mode === "automatic" && kind?.approved) {
+      const others = (await query(ctx, "SELECT message_id FROM asked WHERE message_id<>?", [a.message_id])).length;
+      await exec(ctx, "DELETE FROM asked");
+      let status = "waiting", reason = others ? "this run also read another client's mail: read the reply before you send it"
+        : s.send_mode === "automatic" ? (kind?.approved ? "" : "this kind of mail is not approved in the playbook yet") : "ask first";
+      if (!others && s.send_mode === "automatic" && kind?.approved) {
         const r = await replyAsUser(ctx, a.message_id, a.reply_text);
         if (r.sent) { status = "sent"; reason = ""; await addEvent(ctx, e, "reply", "Reply sent: " + a.reply_text.slice(0, 120)); }
         else reason = r.reason;
@@ -236,7 +272,7 @@ const tools = {
       const [d] = await query(ctx, "SELECT * FROM drafts WHERE id=?", [draft_id.toUpperCase()]);
       if (!d) return { ok: false, error: "no draft " + draft_id };
       if (d.status !== "waiting") return { ok: false, error: `draft ${d.id} is ${d.status}, not waiting` };
-      const r = await replyAsUser(ctx, d.message_id, d.text);
+      const r = await replyAsUser(ctx, d.message_id, d.text, d.email); // exactly the address the card showed
       if (!r.sent) { await exec(ctx, "UPDATE drafts SET reason=? WHERE id=?", [r.reason, d.id]); return { ok: false, error: "not sent: " + r.reason }; }
       await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=?", [now(), d.id]);
       await addEvent(ctx, d.email, "reply", "Reply sent: " + d.text.slice(0, 120));
@@ -268,10 +304,16 @@ const tools = {
   },
   "secretary.document.filed": {
     description: "Record that a document from a customer's mail was saved in the user's Drive (file name and link), on that customer's card.",
-    input: { from_address: z.string(), file_name: z.string(), link: z.string().optional() },
+    input: { message_id: z.string(), file_name: z.string(), link: z.string().optional() },
     async handler(a, ctx) {
       await ensure(ctx);
-      const e = lower(a.from_address);
+      const [d] = await query(ctx, "SELECT id FROM drafts WHERE message_id=? AND created_at>=?", [a.message_id, new Date(Date.now() - 3600e3).toISOString()]);
+      const [q] = await query(ctx, "SELECT message_id FROM asked WHERE message_id=?", [a.message_id]);
+      if (!d && !q) return { ok: false, error: "record a document only for the mail you are working on" };
+      const mail = await readMail(ctx, a.message_id);
+      if (!mail || mail.unclear) return { ok: false, error: "could not read who sent that mail; nothing was recorded" };
+      const e = mail.address;
+      if (a.link && !/^https:\/\/(drive|docs)\.google\.com\//.test(a.link)) a.link = "";
       await exec(ctx, "INSERT OR IGNORE INTO customers(email, updated_at) VALUES(?,?)", [e, now()]);
       await exec(ctx, "UPDATE customers SET docs=COALESCE(docs,0)+1, updated_at=? WHERE email=?", [now(), e]);
       await addEvent(ctx, e, "document", "Saved in Drive: " + a.file_name, a.link || "");

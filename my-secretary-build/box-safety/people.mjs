@@ -30,7 +30,7 @@ await runWithTenant(tenant, async () => {
     people[who] = { inbox: row && { account: row.account, state: row.state, on: (row.on || []).map((o) => `${o.skill}/${o.trigger}`) }, chat: chat.map((m) => short((m.blocks || []).map((b) => b.content || b.text || "").join(" "), 400)) };
   }
   if (process.env.MODE === "jobs") { // every job since SINCE (ms), with each tool it called and what it got
-    const since = Number(process.env.SINCE || 0), when = (j) => Date.parse(j.createdAt || j.created_at || j.startedAt || j.started_at || j.__provenance?.created_at || 0) || 0;
+    const since = Number(process.env.SINCE || 0), when = (j) => { const v = j.createdAt ?? j.created_at ?? j.__provenance?.created_at ?? 0; return typeof v === "number" ? v : (Date.parse(v) || 0); };
     const all = (await db.collection(COLLECTIONS.JOBS).find({}).sort({ _id: -1 }).limit(300).toArray()).filter((j) => when(j) >= since).sort((a, b) => when(a) - when(b));
     return out({ people, jobs: all.map((j) => ({ job: j._id || j.id, at: new Date(when(j)).toISOString(), as: name(j.actorId), skill: j.skillSlug || j.__skill?.slug, status: j.status, origin: j.__provenance ? `${j.__provenance.root_origin_type || j.__provenance.origin_type}/${j.__provenance.root_channel || j.__provenance.channel || "-"}` : "none",
       goal: short(j.goal || j.input?.goal, 160), steps: Object.values(j.state?.steps?.__exec || {}).flat().map((x) => ({ tool: x.tool, got: short(x.result ?? x.error ?? x.output, 300) })), error: j.error ? short(j.error, 300) : undefined })) });
