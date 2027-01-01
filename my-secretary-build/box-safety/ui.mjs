@@ -1,0 +1,40 @@
+// One person in the REAL web app (headless Chromium) on Maya's own page: Home → "Your email" → Connect (the stand-in Google opens) →
+// Start. Or DO=send: Replies → the first waiting reply → Send (the owner's own press). WHO, ACCOUNT, DO. Pictures: /pw/shots/sec-<who>-<n>.png
+import { createRequire } from "node:module";
+import fs from "node:fs";
+const { chromium } = createRequire("/pw/")("playwright");
+const { APP, WHO, ACCOUNT, WORLD, DO = "connect" } = process.env;
+const tok = JSON.parse(fs.readFileSync("/oi/people.json", "utf8"))[WHO].token, tenant = JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString()).tenant;
+const flat = (s) => String(s || "").replace(/\s+/g, " ").trim(), log = (...a) => console.log(`[${WHO}]`, ...a);
+const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP accounts.google.com ${WORLD}`] });
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, ignoreHTTPSErrors: true, colorScheme: "light" });
+const page = await ctx.newPage(); fs.mkdirSync("/pw/shots", { recursive: true }); let n = 0;
+const shot = (p = page) => p.screenshot({ path: `/pw/shots/sec-${WHO}-${DO}-${++n}.png` });
+const t0 = Date.now();
+await page.goto(APP + "/", { waitUntil: "domcontentloaded" });
+await page.goto(`${APP}/auth/callback#token=${encodeURIComponent(tok)}&tenant=${encodeURIComponent(tenant)}&new=false`);
+await page.waitForURL((u) => !/auth\/callback/.test(String(u)), { timeout: 30000 }); await page.waitForLoadState("networkidle").catch(() => {});
+const frame = async () => { for (const end = Date.now() + 90000; Date.now() < end; await page.waitForTimeout(500)) { const f = page.frames().find((x) => /\/mcp-ui\/.*secretary/.test(x.url())); if (f) return f; } throw new Error("Maya's page did not open by itself"); };
+try {
+  const f = await frame(); await f.locator("#main .card").first().waitFor({ timeout: 60000 });
+  log(`Maya's page opened by itself, content after ${Date.now() - t0} ms:`, flat(await f.locator("#main").innerText()).slice(0, 160)); await shot();
+  if (DO === "connect") {
+    const row = f.locator(".item", { hasText: /Your email/ }).first(), btn = row.locator("button");
+    log("email row:", flat(await row.innerText()));
+    const [popup] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), btn.click()]);
+    await popup.waitForSelector(`[data-account="${ACCOUNT}"]`, { timeout: 40000 }); log("a sign-in window opened:", new URL(popup.url()).host); await shot(popup);
+    await popup.click(`[data-account="${ACCOUNT}"]`); await popup.waitForEvent("close", { timeout: 40000 }).catch(() => log("the window did not close by itself"));
+    for (let i = 0; i < 30 && !/Start/.test(await row.innerText().catch(() => "")); i++) await page.waitForTimeout(1000);
+    log("after signing in:", flat(await row.innerText())); await shot();
+    await row.locator("button", { hasText: "Start" }).click();
+    for (let i = 0; i < 30 && !/Working for you/.test(await f.locator("#status").innerText().catch(() => "")); i++) await page.waitForTimeout(1000);
+    log("after Start, the header says:", flat(await f.locator("#status").innerText())); await shot();
+  } else if (DO === "send") {
+    await f.locator("#tabs button").nth(1).click(); await page.waitForTimeout(2500);
+    const card = f.locator(".card", { has: f.locator("button", { hasText: /^Send$/ }) }).first();
+    log("first waiting reply:", flat(await card.innerText()).slice(0, 200)); await shot();
+    await card.locator("button", { hasText: /^Send$/ }).click(); await page.waitForTimeout(4000);
+    log("after Send:", flat(await f.locator("#main").innerText()).slice(0, 200)); await shot();
+  }
+} catch (e) { log("STOPPED:", e.message.split("\n")[0], "| the app shows:", flat(await page.locator("body").innerText().catch(() => "")).slice(0, 400)); await shot(); process.exitCode = 1; }
+await browser.close();
