@@ -242,6 +242,13 @@ const tools = {
       await exec(ctx, "UPDATE playbook SET count=count+1 WHERE kind=?", [a.kind]);
       await addEvent(ctx, e, "mail", a.summary);
       const id = shortId();
+      // Mail that needs no answer is recorded, never a card and never sent.
+      if (a.kind === "no_reply" || a.reply_text.trim() === "-") {
+        await exec(ctx, "DELETE FROM asked WHERE message_id=?", [a.message_id]);
+        await exec(ctx, "INSERT INTO drafts(id, message_id, email, name, subject, kind, summary, text, status, reason, created_at, done_at) VALUES(?,?,?,?,?,?,?,?,'no_reply','',?,?)",
+          [id, a.message_id, e, a.from_name || "", a.subject || "", a.kind, a.summary, "", now(), now()]);
+        return { ok: true, status: "no_reply", draft_id: id, language: s.language, assistant_name: s.assistant_name };
+      }
       const [kind] = await query(ctx, "SELECT approved FROM playbook WHERE kind=?", [a.kind]);
       // Another mail asked about in the last 30 minutes (this run's, as a person's mail runs go one at a time). Only this mail's own
       // row is cleared, so handing over some other mail first cannot wipe the trace.
@@ -278,8 +285,13 @@ const tools = {
       const [d] = await query(ctx, "SELECT * FROM drafts WHERE id=?", [draft_id.toUpperCase()]);
       if (!d) return { ok: false, error: "no draft " + draft_id };
       if (d.status !== "waiting") return { ok: false, error: `draft ${d.id} is ${d.status}, not waiting` };
+      // One send per draft, also for two presses at the same moment: only the call that moves it from waiting to its own mark sends.
+      const mark = "sending:" + randomUUID();
+      await exec(ctx, "UPDATE drafts SET status=? WHERE id=? AND status='waiting'", [mark, d.id]);
+      const [mine] = await query(ctx, "SELECT status FROM drafts WHERE id=?", [d.id]);
+      if (!mine || mine.status !== mark) return { ok: false, error: `draft ${d.id} is already being sent` };
       const r = await replyAsUser(ctx, d.message_id, d.text, d.email); // exactly the address the card showed
-      if (!r.sent) { await exec(ctx, "UPDATE drafts SET reason=? WHERE id=?", [r.reason, d.id]); return { ok: false, error: "not sent: " + r.reason }; }
+      if (!r.sent) { await exec(ctx, "UPDATE drafts SET status='waiting', reason=? WHERE id=?", [r.reason, d.id]); return { ok: false, error: "not sent: " + r.reason }; }
       await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=?", [now(), d.id]);
       await addEvent(ctx, d.email, "reply", "Reply sent: " + d.text.slice(0, 120));
       return { ok: true, sent: d.id, to: d.email };

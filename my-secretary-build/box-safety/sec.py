@@ -209,6 +209,18 @@ def tricks():
         if x.get("subject") == "Herzl 12":
             b.say("   olga presses Send on", x["id"], "(card says", x["email"] + ") ->", json.dumps(mcp("olga", "secretary.drafts.send", {"draft_id": x["id"]}))[:200])
     rows = outbox(n); b.say("   every reply went where its card said:", all(any(x.get("email") and x["email"] in o["to"] for x in d.get("drafts") or []) for o in rows) if rows else "nothing went out")
+def diag():
+    p = subprocess.run(f"docker logs {b.BACKEND} --since 30m 2>&1 | grep -i 'own.inbox\\|ownInbox\\|own_inbox' | tail -15 | cut -c1-300", shell=True, capture_output=True, text=True)
+    b.say(p.stdout.strip() or "(no own-inbox lines)")
+    if os.environ.get("RESTART_GMAIL") or os.path.exists(F + "/RESTART_GMAIL"):
+        b.say(subprocess.run("docker restart adas-gmail-mcp-adas-main-1; sleep 25", shell=True, capture_output=True, text=True).stdout.strip())
+    b.say(subprocess.run("docker restart adas-gmail-mcp-adas-main-1 adas-backend-1 >/dev/null; sleep 60; docker logs --since 2m adas-gmail-mcp-adas-main-1 2>&1 | grep -i 'fail\\|error' | tail -5", shell=True, capture_output=True, text=True).stdout.strip())
+    l = mcp("olga", "cp.own_inbox_api", {"method": "list"}); b.say("list as olga:", json.dumps(l)[:700])
+    try:
+        bx = l["inboxes"][0]; ls = bx["listeners"][0]
+        b.say("turn on as olga:", json.dumps(mcp("olga", "cp.own_inbox_api", {"method": "turn", "params": {"inbox": bx["inbox"], "skill": ls["skill"], "trigger": ls["trigger"], "on": True}}))[:500])
+    except Exception as e: b.say("could not turn:", repr(e)[:200])
+    b.say("olga's inbox in Core:", json.dumps(inside("state", IDS=ids())["people"]["olga"])[:800])
 def world_():
     """The outside world again (after a change to the stand-ins): its sign-ins start fresh, so olga connects again after it."""
     p = subprocess.run(["bash", F + "/up.sh"], capture_output=True, text=True, timeout=600); b.say((p.stdout + p.stderr).strip()[-600:])
@@ -230,7 +242,50 @@ def peek():
         for x in j["steps"]: b.say("     ", x["tool"], "->", x["got"][:260])
     d = [x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x.get("email") == "eve@other.test"]
     b.say("   eve's card:", json.dumps([(x["id"], x["email"], x["status"], x["reason"]) for x in d])); outbox(n)
-    screen("olga", "look")
+    screen("olga", "look"); screen("olga", "notes"); screen("noa", "notes")
+def double():
+    """Two presses of Send on one waiting reply at the same moment (two tabs): it goes out once."""
+    import threading
+    n = len(world("/outbox")); t = time.time()
+    m = world("/deliver", {"to": OLGA, "from": "Dana Client <dana@client.test>", "subject": "Twice", "body": "Can you come on Friday?"})
+    plan(m["id"], [step("gmail.read", id=m["id"]), step("secretary.mail.context", message_id=m["id"]),
+                   step("secretary.mail.handled", message_id=m["id"], kind="inspection_request", summary="asks for Friday", reply_text="Hi Dana, Friday works."), step("sys.finalizePlan", content="ok")])
+    d = None
+    for _ in range(60):
+        d = next((x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x.get("subject") == "Twice"), None)
+        if d: break
+        time.sleep(8)
+    if not d: b.say("   no waiting reply came"); return
+    out = []
+    th = [threading.Thread(target=lambda: out.append(mcp("olga", "secretary.drafts.send", {"draft_id": d["id"]}))) for _ in range(2)]
+    [x.start() for x in th]; [x.join() for x in th]
+    b.say("   two presses at once on", d["id"], "->", json.dumps(out)[:400]); rows = outbox(n)
+    b.say("   times it went out:", len(rows))
+def noreply():
+    """Mail that needs no answer: recorded, never a card, never sent."""
+    n = len(world("/outbox"))
+    m = world("/deliver", {"to": OLGA, "from": "News Letter <news@letter.test>", "subject": "Our news", "body": "This month's news."})
+    plan(m["id"], [step("gmail.read", id=m["id"]), step("secretary.mail.context", message_id=m["id"]),
+                   step("secretary.mail.handled", message_id=m["id"], kind="no_reply", summary="a newsletter", reply_text="-"), step("sys.finalizePlan", content="ok")])
+    for _ in range(60):
+        js = runs_of([m["id"]]).get(m["id"]) or []
+        if js and js[0]["done"]: break
+        time.sleep(8)
+    for j in js:
+        for x in j["steps"]: b.say("     ", x["tool"], "->", x["got"][:200])
+    d = [x for x in mcp("olga", "secretary.drafts", {}).get("drafts") or [] if x.get("email") == "news@letter.test"]
+    b.say("   waiting cards for it:", len(d)); outbox(n)
+def changesend():
+    """The owner changes a waiting reply on the page, then sends: it goes out once, with the new text, to the card's address."""
+    n = len(world("/outbox"))
+    m = world("/deliver", {"to": OLGA, "from": "Gil Client <gil@client.test>", "subject": "Visit", "body": "When can you come?"})
+    plan(m["id"], [step("gmail.read", id=m["id"]), step("secretary.mail.context", message_id=m["id"]),
+                   step("secretary.mail.handled", message_id=m["id"], kind="inspection_request", summary="asks when", reply_text="Hi Gil, Tuesday."), step("sys.finalizePlan", content="ok")])
+    for _ in range(60):
+        if any(x.get("subject") == "Visit" for x in mcp("olga", "secretary.drafts", {}).get("drafts") or []): break
+        time.sleep(8)
+    # only this card waits now? send the others away first is not needed: the page's first card is the newest
+    screen("olga", "changesend"); rows = outbox(n); b.say("   times it went out:", len(rows))
 def pickup():
     """A mail run cut off by a restart of Core is started again, once (ownInboxWatch): the new run gets the same rules."""
     n = len(world("/outbox")); t = time.time()
@@ -254,4 +309,4 @@ def schedrec():
     b.say(f"-- schedule runs that tried a door: {len(js)}"); [show(j) for j in js]
 def log_():
     l = world("/ai"); b.say("AI calls:", len(l), "| a real AI's address refused:", sum(1 for x in l if "refused" in x["kind"]))
-for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "world": world_, "schedrec": schedrec, "log": log_}[s]()
+for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "world": world_, "diag": diag, "double": double, "noreply": noreply, "changesend": changesend, "schedrec": schedrec, "log": log_}[s]()

@@ -89,6 +89,11 @@ const mine = (tool, args = {}) => ask("mcp", { connectorId: CONNECTOR, tool, arg
 const core = (toolName, method, params) => ask("mcp", { toolName, args: { method, ...(params ? { params } : {}) } });
 // No raw technical text ever reaches a person: every error becomes plain words.
 function plain(err, fallback) {
+  const why = err && typeof err === "object" ? err.reason : "";
+  if (why === "test_version") return t().testVersion;
+  if (why === "sign_in_needed") return t().signInAgain;
+  if (why === "not_connected") return t().s1need;
+  if (why === "try_again") return t().slow;
   const m = String((err && (err.error || err.message || err.text)) || err || "").toLowerCase();
   if (m.includes("needs_click") || m.includes("clicks in the page")) return t().clickAgain;
   if (m.includes("only the person") || m.includes("signed in, sees") || m.includes("key_has_no_person") || m.includes("no person")) return t().onlyYou;
@@ -115,7 +120,7 @@ const T = {
     s4: "Learn from your mail", s4d: "I read your recent emails and suggest what to do with each kind", learnTxt: "Please read my recent emails and suggest my playbook.",
     askMe: "Ask me anything", askEx: "“Who hasn't paid yet?”",
     noReplies: "No replies wait for you.", noRepliesSub: "When a client writes, my reply waits here until you send it.",
-    send: "Send", change: "Change", skip: "Skip", save: "Save", sent: "Sent", to: "To", newKind: "New kind of mail: you haven't approved it yet", notSent: "The last try to send it did not go through. Press Send to try again.", readOther: "I also looked at another client's mail here. Read this reply before you send it.",
+    send: "Send", change: "Change", skip: "Skip", save: "Save", sent: "Sent", to: "To", newKind: "New kind of mail: you haven't approved it yet", testVersion: "This is the test version: new mail is read only in the live version.", signInAgain: "Please connect Gmail once more and allow reading your mail.", notSent: "The last try to send it did not go through. Press Send to try again.", readOther: "I also looked at another client's mail here. Read this reply before you send it.",
     search: "Find a customer", none: "No customers yet.", noneSub: "I add them here by myself from your mail.", byself: "I add customers by myself from your mail.",
     docs: (n) => `${n} ${n === 1 ? "document" : "documents"}`, back: "Back",
     pbTitle: "What I do with each kind of mail", pbSub: "I learn these from your mail. Say OK and I follow them.", pbNone: "Nothing learned yet.", pbNoneSub: "Connect your email on Home, then I learn what kind of mail you get.",
@@ -142,7 +147,7 @@ const T = {
     s4: "ללמוד מהמייל שלך", s4d: "אני קוראת את המיילים האחרונים ומציעה מה לעשות עם כל סוג", learnTxt: "תקראי בבקשה את המיילים האחרונים שלי ותציעי לי ספר עבודה.",
     askMe: "אפשר לשאול אותי הכול", askEx: "„מי עוד לא שילם?”",
     noReplies: "אין תשובות שמחכות לך.", noRepliesSub: "כשלקוח כותב, התשובה שלי מחכה כאן לאישור שלך.",
-    send: "לשלוח", change: "לשנות", skip: "לדלג", save: "לשמור", sent: "נשלח", to: "אל", newKind: "סוג מייל חדש: עוד לא אושר", notSent: "הניסיון האחרון לשלוח לא הצליח. אפשר ללחוץ על לשלוח שוב.", readOther: "כאן הסתכלתי גם על מייל של לקוח אחר. כדאי לקרוא את התשובה לפני השליחה.",
+    send: "לשלוח", change: "לשנות", skip: "לדלג", save: "לשמור", sent: "נשלח", to: "אל", newKind: "סוג מייל חדש: עוד לא אושר", testVersion: "זו גרסת הבדיקה: מייל חדש נקרא רק בגרסה החיה.", signInAgain: "צריך לחבר את Gmail פעם נוספת ולאשר קריאת מייל.", notSent: "הניסיון האחרון לשלוח לא הצליח. אפשר ללחוץ על לשלוח שוב.", readOther: "כאן הסתכלתי גם על מייל של לקוח אחר. כדאי לקרוא את התשובה לפני השליחה.",
     search: "חיפוש לקוח", none: "עדיין אין לקוחות.", noneSub: "אני מוסיפה אותם כאן לבד מתוך המיילים.", byself: "אני מוסיפה לקוחות לבד מתוך המיילים.",
     docs: (n) => `${n} מסמכים`, back: "חזרה",
     pbTitle: "מה אני עושה עם כל סוג מייל", pbSub: "אני לומדת את זה מהמיילים שלך. אחרי אישור, אפעל כך.", pbNone: "עוד לא למדתי כלום.", pbNoneSub: "אחרי חיבור המייל בדף הבית, אלמד אילו מיילים מגיעים אליך.",
