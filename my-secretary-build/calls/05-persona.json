@@ -1,0 +1,7 @@
+[
+ {"name":"persona","tool":"ateam_create_test_persona","args":{"solution_id":"my-secretary","name":"Dana Inspector","roles":["business_owner"]}},
+ {"name":"tc-settings","tool":"ateam_test_connector","args":{"solution_id":"my-secretary","connector_id":"secretary-mcp","tool":"secretary.settings","args":{}}},
+ {"name":"chat-hello","tool":"ateam_conversation","args":{"solution_id":"my-secretary","as_persona":"Dana Inspector","message":"Hi, what can you do for me?"}},
+ {"name":"chat-settings","tool":"ateam_conversation","args":{"solution_id":"my-secretary","as_persona":"Dana Inspector","message":"Please call me Dana, I run an elevator inspection business, and answer me in Hebrew from now on."}},
+ {"name":"chat-drafts","tool":"ateam_conversation","args":{"solution_id":"my-secretary","as_persona":"Dana Inspector","message":"Are any replies waiting for my OK?"}}
+]
