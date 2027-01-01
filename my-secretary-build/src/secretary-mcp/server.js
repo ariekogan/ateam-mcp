@@ -1,0 +1,268 @@
+// My Secretary: each user's own settings, playbook, customers and waiting replies.
+// Everything is kept in that user's own store (actorStore, scope actor): one private database per user, so no user ever
+// reaches another user's clients. Replies go out only through gmail.reply, as the user, by this connector's own code:
+// automatic when the user chose "send without asking me", else kept until the user sends them (page or chat).
+import { defineConnector } from "@ateam-ai/sdk/serve";
+import { mcpCall } from "@ateam-ai/sdk";
+import { randomUUID } from "node:crypto";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const now = () => new Date().toISOString();
+
+async function store(tool, ctx, call) {
+  if (!ctx.skill) throw new Error("no ctx.skill: Core sends this connector's own id on every call");
+  if (!ctx.actorId) throw new Error("no ctx.actorId: refused, never defaulted");
+  if (String(ctx.actorId).startsWith("cluster_")) throw new Error("a call from another workspace: no personal store here");
+  const r = await mcpCall(tool, { ...call, _adas_actor: ctx.actorId, _adas_skill: ctx.skill });
+  if (r?.ok === false) throw new Error(tool + " failed: " + r.error);
+  return r;
+}
+const exec = (ctx, sql, params = []) => store("actorStore.exec", ctx, { sql, params });
+const query = async (ctx, sql, params = []) => (await store("actorStore.query", ctx, { sql, params })).rows || [];
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
+  `CREATE TABLE IF NOT EXISTS playbook (kind TEXT PRIMARY KEY, label TEXT NOT NULL, action TEXT NOT NULL, example TEXT DEFAULT '', approved INTEGER NOT NULL DEFAULT 0, count INTEGER DEFAULT 0, updated_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS customers (email TEXT PRIMARY KEY, name TEXT, organization TEXT, place TEXT, phone TEXT, notes TEXT DEFAULT '', open_item TEXT DEFAULT '', last_mail_at TEXT, docs INTEGER DEFAULT 0, updated_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, email TEXT, at TEXT, kind TEXT, what TEXT, link TEXT)`,
+  `CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, message_id TEXT, email TEXT, name TEXT, subject TEXT, kind TEXT, summary TEXT, text TEXT, status TEXT, reason TEXT, created_at TEXT, done_at TEXT)`,
+];
+const ready = new Set();
+async function ensure(ctx) {
+  if (ready.has(ctx.actorId)) return;
+  for (const s of SCHEMA) await exec(ctx, s);
+  ready.add(ctx.actorId);
+}
+
+const DEFAULTS = { assistant_name: "Maya", language: "en", mode: "ask_first", signature: "", owner_name: "", business: "", setup_done: "no" };
+async function settings(ctx) {
+  await ensure(ctx);
+  const rows = await query(ctx, "SELECT key, value FROM settings");
+  const out = { ...DEFAULTS };
+  for (const r of rows) out[r.key] = r.value;
+  return out;
+}
+const lower = (s) => String(s || "").trim().toLowerCase();
+const shortId = () => "D-" + randomUUID().slice(0, 4).toUpperCase();
+
+async function addEvent(ctx, email, kind, what, link = "") {
+  await exec(ctx, "INSERT INTO events(id, email, at, kind, what, link) VALUES(?,?,?,?,?,?)", [randomUUID(), lower(email), now(), kind, what, link]);
+}
+
+// gmail.reply as this user. A refusal says why in its first word (OWNER_OK_NEEDED, TURNED_OFF, ALREADY_ANSWERED, ...).
+async function replyAsUser(ctx, messageId, body) {
+  try {
+    const r = await mcpCall("gmail.reply", { messageId, body, _adas_actor: ctx.actorId });
+    if (r?.ok === false || r?.error) return { sent: false, reason: String(r.error || r.reason || "refused") };
+    return { sent: true };
+  } catch (e) {
+    return { sent: false, reason: e.message };
+  }
+}
+
+const SETTING_KEYS = ["assistant_name", "language", "mode", "signature", "owner_name", "business", "setup_done"];
+
+const tools = {
+  "secretary.settings": {
+    description: "This user's own secretary settings: assistant_name, language (en or he), mode (ask_first or automatic), signature, owner_name, business, setup_done. Also counts: waiting replies, customers, playbook kinds.",
+    async handler(_a, ctx) {
+      const s = await settings(ctx);
+      const [w] = await query(ctx, "SELECT COUNT(*) AS n FROM drafts WHERE status='waiting'");
+      const [c] = await query(ctx, "SELECT COUNT(*) AS n FROM customers");
+      const [p] = await query(ctx, "SELECT COUNT(*) AS n, SUM(approved) AS ok FROM playbook");
+      return { ok: true, settings: s, counts: { waiting_replies: w.n, customers: c.n, playbook_kinds: p.n, playbook_approved: p.ok || 0 } };
+    },
+  },
+  "secretary.settings.save": {
+    description: "Change this user's settings. Only the fields given change. mode: ask_first (every reply waits for the user) or automatic (simple replies go out by themselves; the user is told). language: en or he.",
+    input: {
+      assistant_name: z.string().max(40).optional(), language: z.enum(["en", "he"]).optional(), mode: z.enum(["ask_first", "automatic"]).optional(),
+      signature: z.string().max(400).optional(), owner_name: z.string().max(80).optional(), business: z.string().max(200).optional(), setup_done: z.enum(["yes", "no"]).optional(),
+    },
+    async handler(args, ctx) {
+      await ensure(ctx);
+      for (const k of SETTING_KEYS) if (args[k] !== undefined) await exec(ctx, "INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", [k, String(args[k])]);
+      return { ok: true, settings: await settings(ctx) };
+    },
+  },
+  "secretary.playbook": {
+    description: "This user's playbook: the kinds of mail they get and what to do with each (kind, label, action, example, approved). Only approved kinds are followed without asking.",
+    async handler(_a, ctx) {
+      await ensure(ctx);
+      return { ok: true, kinds: await query(ctx, "SELECT kind, label, action, example, approved, count FROM playbook ORDER BY count DESC, label") };
+    },
+  },
+  "secretary.playbook.save": {
+    description: "Add or change one kind of mail in this user's playbook. kind: a short id like inspection_request. label: the name the user sees. action: what to do with such mail, in the user's words. example: one typical line. count: how many were found in past mail. approved: true only after the user said OK to this exact action.",
+    input: { kind: z.string().min(2).max(40), label: z.string().min(1).max(80), action: z.string().min(3).max(1000), example: z.string().max(400).optional(), count: z.number().int().min(0).optional(), approved: z.boolean().optional() },
+    async handler(a, ctx) {
+      await ensure(ctx);
+      await exec(ctx, "INSERT OR REPLACE INTO playbook(kind, label, action, example, approved, count, updated_at) VALUES(?,?,?,?,?,?,?)",
+        [lower(a.kind).replace(/[^a-z0-9_]+/g, "_"), a.label, a.action, a.example || "", a.approved ? 1 : 0, a.count || 0, now()]);
+      return { ok: true };
+    },
+  },
+  "secretary.playbook.remove": {
+    description: "Remove one kind from this user's playbook.",
+    input: { kind: z.string() },
+    async handler({ kind }, ctx) { await ensure(ctx); await exec(ctx, "DELETE FROM playbook WHERE kind=?", [kind]); return { ok: true }; },
+  },
+  "secretary.customers": {
+    description: "This user's customers, newest mail first, with what is open. search matches name, email, organization or place.",
+    input: { search: z.string().max(80).optional() },
+    async handler({ search }, ctx) {
+      await ensure(ctx);
+      const q = "%" + lower(search) + "%";
+      const rows = search
+        ? await query(ctx, "SELECT * FROM customers WHERE lower(name) LIKE ? OR email LIKE ? OR lower(organization) LIKE ? OR lower(place) LIKE ? ORDER BY last_mail_at DESC LIMIT 200", [q, q, q, q])
+        : await query(ctx, "SELECT * FROM customers ORDER BY last_mail_at DESC LIMIT 200");
+      return { ok: true, customers: rows };
+    },
+  },
+  "secretary.customer": {
+    description: "One customer of this user, by email, with their history (mail, replies, documents).",
+    input: { email: z.string() },
+    async handler({ email }, ctx) {
+      await ensure(ctx);
+      const [c] = await query(ctx, "SELECT * FROM customers WHERE email=?", [lower(email)]);
+      const history = await query(ctx, "SELECT at, kind, what, link FROM events WHERE email=? ORDER BY at DESC LIMIT 50", [lower(email)]);
+      return c ? { ok: true, customer: c, history } : { ok: false, error: "no customer " + email };
+    },
+  },
+  "secretary.customer.save": {
+    description: "Correct a customer's details when the user asks (name, organization, place, phone, notes, open_item).",
+    input: { email: z.string(), name: z.string().optional(), organization: z.string().optional(), place: z.string().optional(), phone: z.string().optional(), notes: z.string().optional(), open_item: z.string().optional() },
+    async handler(a, ctx) {
+      await ensure(ctx);
+      const e = lower(a.email);
+      await exec(ctx, "INSERT OR IGNORE INTO customers(email, updated_at) VALUES(?,?)", [e, now()]);
+      for (const k of ["name", "organization", "place", "phone", "notes", "open_item"]) if (a[k] !== undefined) await exec(ctx, `UPDATE customers SET ${k}=?, updated_at=? WHERE email=?`, [a[k], now(), e]);
+      return { ok: true };
+    },
+  },
+  "secretary.mail.context": {
+    description: "Everything needed to answer one new mail, for THIS writer only: the user's settings (name, language, signature, mode), the playbook, and the writer's own customer record and recent history. Never other customers.",
+    input: { from_address: z.string() },
+    async handler({ from_address }, ctx) {
+      const s = await settings(ctx);
+      const e = lower(from_address);
+      const [c] = await query(ctx, "SELECT * FROM customers WHERE email=?", [e]);
+      const history = c ? await query(ctx, "SELECT at, kind, what FROM events WHERE email=? ORDER BY at DESC LIMIT 10", [e]) : [];
+      const kinds = await query(ctx, "SELECT kind, label, action, example, approved FROM playbook");
+      return { ok: true, owner_actor_id: ctx.actorId, settings: { assistant_name: s.assistant_name, language: s.language, mode: s.mode, signature: s.signature, owner_name: s.owner_name, business: s.business }, playbook: kinds, customer: c || null, history };
+    },
+  },
+  "secretary.mail.handled": {
+    description: "Hand over the prepared answer to one new client mail. This tool keeps the customer card up to date and then EITHER sends the reply from the user's Gmail (when the user chose automatic and the kind is approved in the playbook) OR keeps it as a waiting draft for the user. It answers status sent or waiting, the draft id, and the reason. Call it once per mail, with the reply text exactly as the client should read it.",
+    input: {
+      message_id: z.string(), from_address: z.string(), from_name: z.string().optional(), organization: z.string().optional(), place: z.string().optional(),
+      subject: z.string().optional(), kind: z.string(), summary: z.string().max(300), reply_text: z.string().min(1).max(8000), open_item: z.string().optional(),
+    },
+    async handler(a, ctx) {
+      const s = await settings(ctx);
+      const e = lower(a.from_address);
+      const [done] = await query(ctx, "SELECT id, status FROM drafts WHERE message_id=?", [a.message_id]);
+      if (done) return { ok: true, status: done.status, draft_id: done.id, note: "this mail was already handled" };
+      await exec(ctx, "INSERT OR IGNORE INTO customers(email, updated_at) VALUES(?,?)", [e, now()]);
+      await exec(ctx, "UPDATE customers SET name=COALESCE(NULLIF(?,''), name), organization=COALESCE(NULLIF(?,''), organization), place=COALESCE(NULLIF(?,''), place), open_item=COALESCE(NULLIF(?,''), open_item), last_mail_at=?, updated_at=? WHERE email=?",
+        [a.from_name || "", a.organization || "", a.place || "", a.open_item || "", now(), now(), e]);
+      await exec(ctx, "UPDATE playbook SET count=count+1 WHERE kind=?", [a.kind]);
+      await addEvent(ctx, e, "mail", a.summary);
+      const id = shortId();
+      const [kind] = await query(ctx, "SELECT approved FROM playbook WHERE kind=?", [a.kind]);
+      let status = "waiting", reason = s.mode === "automatic" ? (kind?.approved ? "" : "this kind of mail is not approved in the playbook yet") : "ask first";
+      if (s.mode === "automatic" && kind?.approved) {
+        const r = await replyAsUser(ctx, a.message_id, a.reply_text);
+        if (r.sent) { status = "sent"; reason = ""; await addEvent(ctx, e, "reply", "Reply sent: " + a.reply_text.slice(0, 120)); }
+        else reason = r.reason;
+      }
+      await exec(ctx, "INSERT INTO drafts(id, message_id, email, name, subject, kind, summary, text, status, reason, created_at, done_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        [id, a.message_id, e, a.from_name || "", a.subject || "", a.kind, a.summary, a.reply_text, status, reason, now(), status === "sent" ? now() : null]);
+      return { ok: true, status, draft_id: id, reason, language: s.language, assistant_name: s.assistant_name };
+    },
+  },
+  "secretary.drafts": {
+    description: "This user's replies waiting for their OK (status waiting), newest first; with all: true also the last sent and dropped ones.",
+    input: { all: z.boolean().optional() },
+    async handler({ all }, ctx) {
+      await ensure(ctx);
+      const rows = all ? await query(ctx, "SELECT * FROM drafts ORDER BY created_at DESC LIMIT 50") : await query(ctx, "SELECT * FROM drafts WHERE status='waiting' ORDER BY created_at DESC");
+      return { ok: true, drafts: rows };
+    },
+  },
+  "secretary.drafts.send": {
+    description: "Send ONE waiting reply exactly as it is, from the user's Gmail, by its draft id (like D-3F2A). Only when the user said to send that draft.",
+    input: { draft_id: z.string() },
+    async handler({ draft_id }, ctx) {
+      await ensure(ctx);
+      const [d] = await query(ctx, "SELECT * FROM drafts WHERE id=?", [draft_id.toUpperCase()]);
+      if (!d) return { ok: false, error: "no draft " + draft_id };
+      if (d.status !== "waiting") return { ok: false, error: `draft ${d.id} is ${d.status}, not waiting` };
+      const r = await replyAsUser(ctx, d.message_id, d.text);
+      if (!r.sent) { await exec(ctx, "UPDATE drafts SET reason=? WHERE id=?", [r.reason, d.id]); return { ok: false, error: "not sent: " + r.reason }; }
+      await exec(ctx, "UPDATE drafts SET status='sent', done_at=?, reason='' WHERE id=?", [now(), d.id]);
+      await addEvent(ctx, d.email, "reply", "Reply sent: " + d.text.slice(0, 120));
+      return { ok: true, sent: d.id, to: d.email };
+    },
+  },
+  "secretary.drafts.change": {
+    description: "Replace the text of one waiting reply with the user's corrected text. It gets a new draft id (an approval is for one exact text); the old one is dropped. It is NOT sent.",
+    input: { draft_id: z.string(), text: z.string().min(1).max(8000) },
+    async handler({ draft_id, text }, ctx) {
+      await ensure(ctx);
+      const [d] = await query(ctx, "SELECT * FROM drafts WHERE id=?", [draft_id.toUpperCase()]);
+      if (!d || d.status !== "waiting") return { ok: false, error: "no waiting draft " + draft_id };
+      const id = shortId();
+      await exec(ctx, "UPDATE drafts SET status='replaced', done_at=? WHERE id=?", [now(), d.id]);
+      await exec(ctx, "INSERT INTO drafts(id, message_id, email, name, subject, kind, summary, text, status, reason, created_at) VALUES(?,?,?,?,?,?,?,?,'waiting','changed by the user',?)",
+        [id, d.message_id, d.email, d.name, d.subject, d.kind, d.summary, text, now()]);
+      return { ok: true, draft_id: id, text };
+    },
+  },
+  "secretary.drafts.drop": {
+    description: "Drop one waiting reply: nothing is sent.",
+    input: { draft_id: z.string() },
+    async handler({ draft_id }, ctx) {
+      await ensure(ctx);
+      await exec(ctx, "UPDATE drafts SET status='dropped', done_at=? WHERE id=? AND status='waiting'", [now(), draft_id.toUpperCase()]);
+      return { ok: true };
+    },
+  },
+  "secretary.document.filed": {
+    description: "Record that a document from a customer's mail was saved in the user's Drive (file name and link), on that customer's card.",
+    input: { from_address: z.string(), file_name: z.string(), link: z.string().optional() },
+    async handler(a, ctx) {
+      await ensure(ctx);
+      const e = lower(a.from_address);
+      await exec(ctx, "INSERT OR IGNORE INTO customers(email, updated_at) VALUES(?,?)", [e, now()]);
+      await exec(ctx, "UPDATE customers SET docs=COALESCE(docs,0)+1, updated_at=? WHERE email=?", [now(), e]);
+      await addEvent(ctx, e, "document", "Saved in Drive: " + a.file_name, a.link || "");
+      return { ok: true };
+    },
+  },
+  "secretary.today": {
+    description: "What happened today and what is open for this user: mail handled, replies waiting, replies sent, documents saved.",
+    async handler(_a, ctx) {
+      await ensure(ctx);
+      const since = new Date(Date.now() - 24 * 3600e3).toISOString();
+      const events = await query(ctx, "SELECT e.at, e.kind, e.what, e.link, e.email, c.name FROM events e LEFT JOIN customers c ON c.email=e.email WHERE e.at>=? ORDER BY e.at DESC LIMIT 100", [since]);
+      const waiting = await query(ctx, "SELECT id, email, name, summary, text FROM drafts WHERE status='waiting' ORDER BY created_at DESC");
+      return { ok: true, events, waiting };
+    },
+  },
+};
+
+// The solution's screen (one page): listed and served from ui-dist/<name>/manifest.json.
+const UI = join(HERE, "ui-dist");
+const manifests = () => (existsSync(UI) ? readdirSync(UI).filter((d) => existsSync(join(UI, d, "manifest.json"))).map((d) => JSON.parse(readFileSync(join(UI, d, "manifest.json"), "utf8"))) : []);
+tools["ui.listPlugins"] = { description: "List this connector's screens.", actor: "optional", async handler() { return { plugins: manifests().map(({ id, name, version, description }) => ({ id, name, version, description })) }; } };
+tools["ui.getPlugin"] = {
+  description: "One screen's manifest, by id.", actor: "optional", input: { id: z.string() },
+  async handler({ id }) { const m = manifests().find((x) => x.id === id || id.endsWith(":" + x.id)); if (!m) throw new Error("no plugin " + id); return m; },
+};
+
+await defineConnector({ name: "secretary-mcp", version: "0.1.0", tools }).start();

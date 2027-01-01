@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Secretary</title>
+<style>
+:root{--bg:#f7f8fb;--card:#fff;--ink:#1d2433;--soft:#5b6475;--line:#dde3ee;--blue:#2f6fe4;--green:#1f9d55;--amber:#c98a10;--red:#c0392b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.45 -apple-system,"Segoe UI",Arial,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:16px 18px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header h1{font-size:22px;margin:0;flex:1}.lang button{border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 10px;font-size:16px;cursor:pointer}.lang .on{background:var(--ink);color:#fff}
+nav{display:flex;gap:6px;padding:10px 14px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line)}
+nav button{border:0;background:#eef2f8;border-radius:999px;padding:9px 16px;font-size:17px;cursor:pointer;white-space:nowrap}nav .on{background:var(--blue);color:#fff}
+main{max-width:860px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px;margin:0 0 14px}
+.card h2{font-size:21px;margin:0 0 6px}.card p{margin:6px 0;color:var(--soft)}
+.hello{text-align:center;padding:26px 20px}.hello .face{font-size:64px}.hello h2{font-size:28px}
+.row{display:flex;align-items:center;gap:14px}.row .grow{flex:1}
+.step .num{width:40px;height:40px;border-radius:50%;background:#eef2f8;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.step.done .num{background:var(--green);color:#fff}
+.btn{border:0;border-radius:12px;padding:11px 18px;font-size:17px;cursor:pointer;background:var(--blue);color:#fff}
+.btn.light{background:#eef2f8;color:var(--ink)}.btn.green{background:var(--green)}.btn.red{background:#fbeaea;color:var(--red)}
+.btn:disabled{opacity:.5;cursor:default}
+.tag{display:inline-block;border-radius:999px;padding:3px 10px;font-size:15px;background:#eef2f8;color:var(--soft)}
+.tag.ok{background:#e3f5ea;color:var(--green)}.tag.wait{background:#fdf3de;color:var(--amber)}
+.draft pre{white-space:pre-wrap;font:17px/1.5 inherit;background:#f7f8fb;border-radius:12px;padding:12px;margin:10px 0}
+textarea,input,select{width:100%;font-size:17px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#fff;font-family:inherit}
+label{display:block;font-weight:600;margin:12px 0 6px}
+.say{color:var(--soft);min-height:1.4em}.err{color:var(--red)}
+.cust{cursor:pointer}.muted{color:var(--soft);font-size:16px}
+.gap{height:8px}.right{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+[dir=rtl] .right{justify-content:flex-start}
+</style></head>
+<body>
+<header><h1 id="title">My Secretary</h1><div class="lang"><button data-l="en">English</button> <button data-l="he">עברית</button></div></header>
+<nav id="tabs"></nav>
+<main id="main"></main>
+<script>
+// ---------- talking to the host ----------
+const waiting = {}; let CONNECTOR = "secretary-mcp";
+function post(message) { parent.postMessage({ source: "adas-plugin", message }, "*"); }
+function ask(kind, payload) {
+  return new Promise((done) => {
+    const requestId = kind + "-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    waiting[requestId] = done;
+    if (kind === "connect-service") post({ action: "connect-service", payload: { requestId, ...payload } });
+    else post({ action: "mcp-call", payload: { requestId, ...payload } });
+    setTimeout(() => { if (waiting[requestId]) { delete waiting[requestId]; done({ ok: false, error: "no_answer" }); } }, 60000);
+  });
+}
+window.addEventListener("message", (e) => {
+  const m = e.data && e.data.message, p = m && m.payload;
+  if (m && m.type === "init" && p && p.connectorId) CONNECTOR = p.connectorId;
+  if (!m || m.type !== "mcp-result" || !p || !waiting[p.requestId]) return;
+  let r = p.result;
+  while (r && r.content && r.content[0] && typeof r.content[0].text === "string") { try { r = JSON.parse(r.content[0].text); } catch { r = { text: r.content[0].text }; } }
+  const done = waiting[p.requestId]; delete waiting[p.requestId];
+  done(p.error ? { ok: false, error: typeof p.error === "string" ? p.error : (p.error.message || JSON.stringify(p.error)) } : r);
+});
+const mine = (tool, args = {}) => ask("mcp", { connectorId: CONNECTOR, tool, args });
+const core = (toolName, method, params) => ask("mcp", { toolName, args: { method, ...(params ? { params } : {}) } });
+
+// ---------- words ----------
+const T = {
+  en: { tabs: ["Home", "Replies", "Customers", "Playbook", "Settings"], hi: (n) => `Hi, I'm ${n}, your personal secretary`,
+    intro: "I answer your clients' emails, keep your documents in order, and tell you what's important. You approve every reply until you trust me.",
+    need: "To work, I need a few things. One step at a time:", s1: "Your email", s1d: "The Gmail your clients write to. I read and answer from it.",
+    s2: "Your WhatsApp", s2d: "So I can tell you what's important. You can skip this: I will tell you in the app.",
+    s3: "Google Drive", s3d: "Where I keep contracts and approvals. When you connect, Google lets you choose the whole Drive or one folder.",
+    s4: "Learn from your mail", s4d: "I read your recent emails and suggest what to do with each kind.", s5: "Check my suggestions", s5d: "Say OK or change each one.",
+    s6: "Your settings", s6d: "My name, language, and whether I ask you first.", done: "Done", connect: "Connect Gmail", turnOn: "Start reading new mail", turnOff: "Stop",
+    working: (a) => `Working on new mail in ${a}`, connected: (a) => `${a} is connected. Press start, and I read only new mail from now on.`,
+    waitingSince: "Mail is waiting since", link: "Send me a code", verify: "Check the code", phone: "Your WhatsApp number, with country code", code: "The code you got",
+    checkWa: "Check WhatsApp for the code.", checkSms: "Check your text messages for the code.", linked: "Linked:", drive: "Connect Google Drive", driveOk: (a) => `Drive connected: ${a}`,
+    learn: "Learn from my mail", learnTxt: "Please read my recent emails and suggest my playbook.", askMe: "Ask me anything", finish: "Finish setup",
+    noReplies: "No replies are waiting for you.", send: "Send", change: "Change", drop: "Don't send", save: "Save", sent: "Sent", to: "To",
+    search: "Search customers", none: "No customers yet. They appear here by themselves from your mail.", open: "Open", docs: "Docs", last: "Last email",
+    pbNone: "No playbook yet. Go to Home, step 4.", ok: "OK, do that", approved: "Approved", notYet: "Not approved yet",
+    name: "My name", language: "Language", mode: "Replies", ask: "Ask me first (recommended)", auto: "Send without asking me", sig: "Signature under replies",
+    owner: "Your name", business: "Your business, in a few words", saved: "Saved.", back: "Back", whyWait: "Waiting because:", auto_note: "In automatic mode I still ask you for every kind you did not approve, and whenever something looks unusual." },
+  he: { tabs: ["בית", "תשובות", "לקוחות", "ספר עבודה", "הגדרות"], hi: (n) => `שלום, אני ${n}, המזכירה האישית שלך`,
+    intro: "אני עונה למיילים של הלקוחות שלך, מסדרת את המסמכים ומעדכנת אותך במה שחשוב. עד שתסמוך עליי, אתה מאשר כל תשובה.",
+    need: "כדי לעבוד אני צריכה כמה דברים. צעד אחרי צעד:", s1: "המייל שלך", s1d: "ה-Gmail שהלקוחות כותבים אליו. ממנו אני קוראת ועונה.",
+    s2: "הוואטסאפ שלך", s2d: "כדי לעדכן אותך במה שחשוב. אפשר לדלג: אעדכן אותך באפליקציה.",
+    s3: "Google Drive", s3d: "שם אשמור חוזים ואישורים. בחיבור, גוגל נותן לבחור את כל הדרייב או תיקייה אחת.",
+    s4: "ללמוד מהמיילים שלך", s4d: "אקרא את המיילים האחרונים ואציע מה לעשות עם כל סוג.", s5: "לבדוק את ההצעות שלי", s5d: "לאשר או לשנות כל אחת.",
+    s6: "ההגדרות שלך", s6d: "השם שלי, השפה, והאם לשאול אותך קודם.", done: "בוצע", connect: "לחבר Gmail", turnOn: "להתחיל לקרוא מיילים חדשים", turnOff: "לעצור",
+    working: (a) => `עובדת על מיילים חדשים ב-${a}`, connected: (a) => `${a} מחובר. לחץ להתחיל, ואקרא רק מיילים חדשים מעכשיו.`,
+    waitingSince: "יש מייל שמחכה מאז", link: "שלחו לי קוד", verify: "לבדוק את הקוד", phone: "מספר הוואטסאפ שלך, עם קידומת מדינה", code: "הקוד שקיבלת",
+    checkWa: "הקוד נשלח בוואטסאפ.", checkSms: "הקוד נשלח בהודעת SMS.", linked: "מחובר:", drive: "לחבר Google Drive", driveOk: (a) => `Drive מחובר: ${a}`,
+    learn: "ללמוד מהמיילים שלי", learnTxt: "תקראי בבקשה את המיילים האחרונים שלי ותציעי לי ספר עבודה.", askMe: "לשאול אותי", finish: "לסיים את ההגדרה",
+    noReplies: "אין תשובות שמחכות לך.", send: "לשלוח", change: "לשנות", drop: "לא לשלוח", save: "לשמור", sent: "נשלח", to: "אל",
+    search: "חיפוש לקוחות", none: "עדיין אין לקוחות. הם יופיעו כאן לבד מתוך המיילים.", open: "פתוח", docs: "מסמכים", last: "מייל אחרון",
+    pbNone: "עדיין אין ספר עבודה. לך לבית, צעד 4.", ok: "מאשר", approved: "מאושר", notYet: "עוד לא מאושר",
+    name: "השם שלי", language: "שפה", mode: "תשובות", ask: "לשאול אותי קודם (מומלץ)", auto: "לשלוח בלי לשאול", sig: "חתימה בתשובות",
+    owner: "השם שלך", business: "העסק שלך, בכמה מילים", saved: "נשמר.", back: "חזרה", whyWait: "מחכה כי:", auto_note: "גם במצב אוטומטי אשאל אותך על כל סוג שלא אישרת, ובכל פעם שמשהו נראה חריג." },
+};
+let lang = "en", tab = 0, S = null, state = {};
+const t = () => T[lang];
+const el = (tag, attrs = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === "onclick") n.addEventListener("click", v); else if (k === "text") n.textContent = v; else n.setAttribute(k, v); } for (const k of kids) if (k != null) n.append(k); return n; };
+const card = (...kids) => el("div", { class: "card" }, ...kids);
+const main = document.getElementById("main");
+
+function setLang(l) {
+  lang = l; document.documentElement.lang = l; document.documentElement.dir = l === "he" ? "rtl" : "ltr";
+  document.querySelectorAll(".lang button").forEach((b) => b.classList.toggle("on", b.dataset.l === l));
+  drawTabs(); draw();
+}
+document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", async () => { setLang(b.dataset.l); await mine("secretary.settings.save", { language: b.dataset.l }); }));
+function drawTabs() {
+  const nav = document.getElementById("tabs"); nav.innerHTML = "";
+  t().tabs.forEach((name, i) => nav.append(el("button", { class: i === tab ? "on" : "", onclick: () => { tab = i; drawTabs(); draw(); } }, name + (i === 1 && state.waitingCount ? ` (${state.waitingCount})` : ""))));
+}
+
+async function load() {
+  const r = await mine("secretary.settings");
+  if (!r || r.ok === false) { main.innerHTML = ""; main.append(card(el("p", { class: "err", text: (r && r.error) || "Could not load." }))); return; }
+  S = r.settings; state.waitingCount = r.counts.waiting_replies; state.counts = r.counts;
+  document.getElementById("title").textContent = S.assistant_name || "My Secretary";
+  if (S.language !== lang) setLang(S.language); else { drawTabs(); draw(); }
+}
+
+async function draw() {
+  main.innerHTML = "";
+  if (!S) return;
+  try { await [home, replies, customers, playbook, settingsTab][tab](); } catch (e) { main.append(card(el("p", { class: "err", text: String(e.message || e) }))); }
+}
+
+// ---------- Home: welcome + setup ----------
+async function home() {
+  main.append(el("div", { class: "card hello" }, el("div", { class: "face", text: "👩‍💼" }), el("h2", { text: t().hi(S.assistant_name || "Maya") }), el("p", { text: t().intro }),
+    el("div", { class: "right", style: "justify-content:center" }, el("button", { class: "btn light", onclick: () => post({ type: "open-side-chat", payload: { title: S.assistant_name, welcome: t().intro, context: "secretary setup" } }) }, "💬 " + t().askMe))));
+  if (S.setup_done === "yes" && state.waitingCount) main.append(card(el("div", { class: "row" }, el("div", { class: "grow" }, el("h2", { text: `${t().tabs[1]}: ${state.waitingCount}` })), el("button", { class: "btn", onclick: () => { tab = 1; drawTabs(); draw(); } }, t().open))));
+  main.append(el("p", { class: "muted", text: t().need }));
+  const inbox = await core("cp.own_inbox_api", "list");
+  const box = inbox && inbox.ok && inbox.inboxes && inbox.inboxes[0], l = box && box.listeners && box.listeners[0];
+  const gmailReady = box && box.connected && !box.sign_in_needed, gmailOn = !!(l && l.on);
+  // 1. Gmail
+  const s1 = el("div", { class: "say" });
+  const b1 = el("button", { class: "btn" });
+  if (!box || !l) s1.textContent = (inbox && inbox.error) || "Not available yet.";
+  else {
+    s1.textContent = !gmailReady ? t().s1d : gmailOn ? t().working(box.account) : t().connected(box.account);
+    if (l.waiting_since) s1.textContent += ` · ${t().waitingSince} ${new Date(l.waiting_since).toLocaleString()}`;
+    b1.textContent = !gmailReady ? t().connect : gmailOn ? t().turnOff : t().turnOn;
+    b1.className = "btn" + (gmailOn ? " light" : "");
+    b1.addEventListener("click", async () => {
+      b1.disabled = true; setTimeout(() => (b1.disabled = false), 10000);
+      const a = !gmailReady ? await ask("connect-service", { service: box.service }) : await core("cp.own_inbox_api", "turn", { inbox: box.inbox, skill: l.skill, trigger: l.trigger, on: !gmailOn });
+      if (a && a.ok === false && a.error) s1.textContent = a.error; else draw();
+    });
+  }
+  main.append(step(1, t().s1, gmailOn, s1, box && l ? b1 : null));
+  // 2. WhatsApp
+  const s2 = el("div", { class: "say", text: t().s2d }), phone = el("input", { placeholder: "+972 54 123 4567", dir: "ltr", inputmode: "tel" }), code = el("input", { placeholder: "123456", dir: "ltr", inputmode: "numeric" });
+  let challenge = null;
+  const go2 = el("button", { class: "btn light" }, t().link);
+  go2.addEventListener("click", async () => {
+    go2.disabled = true;
+    if (!challenge) {
+      const r = await core("cp.notif_api", "linkChannelStart", { channel: "whatsapp", handle: phone.value.trim() });
+      if (r && r.ok && r.challenge_id) { challenge = r.challenge_id; s2.textContent = r.sent_by === "sms" ? t().checkSms : t().checkWa; code.hidden = false; go2.textContent = t().verify; }
+      else s2.textContent = (r && (r.error || r.message)) || "Could not send a code.";
+    } else {
+      const r = await core("cp.notif_api", "linkChannelVerify", { challenge_id: challenge, code: code.value.trim() });
+      if (r && r.ok) { s2.textContent = `${t().linked} ${r.handle || phone.value}`; code.hidden = true; go2.hidden = true; }
+      else s2.textContent = (r && (r.error || r.message)) || "Wrong code.";
+    }
+    go2.disabled = false;
+  });
+  code.hidden = true;
+  main.append(step(2, t().s2, false, el("div", {}, s2, el("label", { text: t().phone }), phone, code), go2));
+  // 3. Drive
+  const s3 = el("div", { class: "say", text: t().s3d }), b3 = el("button", { class: "btn light" }, t().drive);
+  b3.addEventListener("click", async () => { b3.disabled = true; setTimeout(() => (b3.disabled = false), 10000); const r = await ask("connect-service", { service: "google_drive" }); if (r && r.connected) s3.textContent = t().driveOk(r.account || ""); else if (r && r.error) s3.textContent = r.error; b3.disabled = false; });
+  main.append(step(3, t().s3, false, s3, b3));
+  // 4. Learn from mail
+  const b4 = el("button", { class: "btn light" }, t().learn);
+  b4.addEventListener("click", () => post({ type: "send-message", payload: { text: t().learnTxt } }));
+  main.append(step(4, t().s4, state.counts.playbook_kinds > 0, el("div", { class: "say", text: t().s4d }), b4));
+  // 5. Playbook
+  main.append(step(5, t().s5, state.counts.playbook_kinds > 0 && state.counts.playbook_approved >= state.counts.playbook_kinds, el("div", { class: "say", text: `${t().s5d} (${state.counts.playbook_approved || 0}/${state.counts.playbook_kinds || 0})` }), el("button", { class: "btn light", onclick: () => { tab = 3; drawTabs(); draw(); } }, t().tabs[3])));
+  // 6. Settings
+  const b6 = el("button", { class: "btn" + (S.setup_done === "yes" ? " light" : " green") }, S.setup_done === "yes" ? t().tabs[4] : t().finish);
+  b6.addEventListener("click", async () => { if (S.setup_done !== "yes") await mine("secretary.settings.save", { setup_done: "yes" }); tab = 4; await load(); });
+  main.append(step(6, t().s6, S.setup_done === "yes", el("div", { class: "say", text: t().s6d }), b6));
+}
+function step(n, title, done, body, button) {
+  return el("div", { class: "card step" + (done ? " done" : "") }, el("div", { class: "row" }, el("div", { class: "num", text: done ? "✓" : String(n) }), el("div", { class: "grow" }, el("h2", { text: title }), body), button ? el("div", {}, button) : null));
+}
+
+// ---------- Replies ----------
+async function replies() {
+  const r = await mine("secretary.drafts", {});
+  const list = (r && r.drafts) || [];
+  if (!list.length) { main.append(card(el("p", { text: t().noReplies }))); return; }
+  for (const d of list) {
+    const txt = el("pre", { dir: "auto", text: d.text }), say = el("div", { class: "say" });
+    const edit = el("textarea", { dir: "auto", rows: "6" }); edit.value = d.text; edit.hidden = true;
+    const bSend = el("button", { class: "btn green" }, t().send), bChange = el("button", { class: "btn light" }, t().change), bDrop = el("button", { class: "btn red" }, t().drop);
+    bSend.addEventListener("click", async () => { bSend.disabled = true; const a = edit.hidden ? await mine("secretary.drafts.send", { draft_id: d.id }) : null; if (a && a.ok) { say.textContent = t().sent; setTimeout(load, 900); } else { say.textContent = (a && a.error) || ""; bSend.disabled = false; } });
+    bChange.addEventListener("click", async () => {
+      if (edit.hidden) { edit.hidden = false; txt.hidden = true; bChange.textContent = t().save; bSend.disabled = true; return; }
+      const a = await mine("secretary.drafts.change", { draft_id: d.id, text: edit.value }); if (a && a.ok) load(); else say.textContent = (a && a.error) || "";
+    });
+    bDrop.addEventListener("click", async () => { await mine("secretary.drafts.drop", { draft_id: d.id }); load(); });
+    main.append(el("div", { class: "card draft" }, el("div", { class: "row" }, el("div", { class: "grow" }, el("h2", { dir: "auto", text: d.name || d.email }), el("p", { dir: "auto", text: d.summary })), el("span", { class: "tag wait", text: d.id })),
+      el("p", { class: "muted", dir: "ltr", text: `${t().to}: ${d.email}` }), txt, edit, d.reason && d.reason !== "ask first" ? el("p", { class: "muted", dir: "auto", text: `${t().whyWait} ${d.reason}` }) : null, say, el("div", { class: "right" }, bDrop, bChange, bSend)));
+  }
+}
+
+// ---------- Customers ----------
+async function customers() {
+  const q = el("input", { placeholder: t().search, dir: "auto" }), box = el("div");
+  const show = async () => {
+    const r = await mine("secretary.customers", q.value ? { search: q.value } : {}); box.innerHTML = "";
+    const list = (r && r.customers) || [];
+    if (!list.length) { box.append(card(el("p", { text: t().none }))); return; }
+    for (const c of list) box.append(el("div", { class: "card cust", onclick: () => one(c.email) }, el("div", { class: "row" }, el("div", { class: "grow" }, el("h2", { dir: "auto", text: c.name || c.email }), el("p", { dir: "auto", text: [c.organization, c.place].filter(Boolean).join(" · ") })),
+      c.open_item ? el("span", { class: "tag wait", dir: "auto", text: c.open_item }) : null), el("p", { class: "muted", text: `${t().last}: ${c.last_mail_at ? new Date(c.last_mail_at).toLocaleDateString() : "-"} · ${t().docs}: ${c.docs || 0}` })));
+  };
+  q.addEventListener("input", () => { clearTimeout(q._t); q._t = setTimeout(show, 300); });
+  main.append(card(q), box); show();
+}
+async function one(email) {
+  main.innerHTML = "";
+  const r = await mine("secretary.customer", { email });
+  main.append(el("button", { class: "btn light", onclick: draw }, "← " + t().back), el("div", { class: "gap" }));
+  if (!r || !r.ok) { main.append(card(el("p", { class: "err", text: (r && r.error) || "" }))); return; }
+  const c = r.customer;
+  main.append(card(el("h2", { dir: "auto", text: c.name || c.email }), el("p", { dir: "auto", text: [c.organization, c.place, c.email, c.phone].filter(Boolean).join(" · ") }), c.notes ? el("p", { dir: "auto", text: c.notes }) : null));
+  for (const h of r.history) main.append(card(el("p", { class: "muted", text: new Date(h.at).toLocaleString() + " · " + h.kind }), el("p", { dir: "auto", style: "color:var(--ink)", text: h.what }), h.link && /^https:\/\//.test(h.link) ? el("a", { href: h.link, target: "_blank", rel: "noopener", text: h.link }) : null));
+}
+
+// ---------- Playbook ----------
+async function playbook() {
+  const r = await mine("secretary.playbook");
+  const list = (r && r.kinds) || [];
+  if (!list.length) { main.append(card(el("p", { text: t().pbNone }))); return; }
+  for (const k of list) {
+    const act = el("textarea", { dir: "auto", rows: "3" }); act.value = k.action;
+    const say = el("div", { class: "say" });
+    const ok = el("button", { class: "btn green" }, t().ok);
+    ok.addEventListener("click", async () => { const a = await mine("secretary.playbook.save", { kind: k.kind, label: k.label, action: act.value, example: k.example || "", count: k.count || 0, approved: true }); say.textContent = a && a.ok ? t().saved : (a && a.error) || ""; setTimeout(load, 700); });
+    main.append(card(el("div", { class: "row" }, el("div", { class: "grow" }, el("h2", { dir: "auto", text: `${k.label} · ${k.count || 0}` })), el("span", { class: "tag " + (k.approved ? "ok" : "wait"), text: k.approved ? t().approved : t().notYet })),
+      k.example ? el("p", { dir: "auto", text: "“" + k.example + "”" }) : null, act, say, el("div", { class: "right" }, ok)));
+  }
+}
+
+// ---------- Settings ----------
+async function settingsTab() {
+  const f = {};
+  const field = (key, label, node) => { f[key] = node; node.value = S[key] || ""; return [el("label", { text: label }), node]; };
+  const mode = el("select", {}, el("option", { value: "ask_first", text: t().ask }), el("option", { value: "automatic", text: t().auto }));
+  const lng = el("select", {}, el("option", { value: "en", text: "English" }), el("option", { value: "he", text: "עברית" }));
+  const say = el("div", { class: "say" });
+  const save = el("button", { class: "btn" }, t().save);
+  save.addEventListener("click", async () => {
+    const a = await mine("secretary.settings.save", { assistant_name: f.assistant_name.value.trim() || "Maya", language: f.language.value, mode: f.mode.value, signature: f.signature.value, owner_name: f.owner_name.value, business: f.business.value });
+    say.textContent = a && a.ok ? t().saved : (a && a.error) || ""; if (a && a.ok) setTimeout(load, 600);
+  });
+  main.append(card(...field("assistant_name", t().name, el("input", { dir: "auto" })), ...field("language", t().language, lng), ...field("mode", t().mode, mode), el("p", { class: "muted", text: t().auto_note }),
+    ...field("owner_name", t().owner, el("input", { dir: "auto" })), ...field("business", t().business, el("input", { dir: "auto" })), ...field("signature", t().sig, el("textarea", { dir: "auto", rows: "3" })), say, el("div", { class: "right" }, save)));
+}
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+setLang("en"); load();
+</script>
+</body></html>

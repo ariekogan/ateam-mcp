@@ -1,0 +1,10 @@
+{
+  "name": "secretary-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "server.js",
+  "dependencies": {
+    "@ateam-ai/sdk": "1.8.0",
+    "zod": "3.23.8"
+  }
+}

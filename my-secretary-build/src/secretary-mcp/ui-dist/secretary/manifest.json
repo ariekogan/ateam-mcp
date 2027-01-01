@@ -1,0 +1,8 @@
+{
+  "id": "secretary",
+  "name": "My Secretary",
+  "version": "0.1.0",
+  "description": "Welcome, setup, replies waiting for you, customers and settings.",
+  "chatGuide": "secretary",
+  "render": { "mode": "iframe", "iframeUrl": "/ui/secretary/index.html" }
+}

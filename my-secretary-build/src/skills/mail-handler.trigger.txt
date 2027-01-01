@@ -1,0 +1,1 @@
+A new email arrived in the user's own Gmail. Read it with gmail.read (id {{messageId}}) and handle it as your instructions say. The client who wrote reads only the reply you hand to secretary.mail.handled: that tool sends it or keeps it for the user. Your final answer never reaches the client or the user: it is only the record of what you did.
