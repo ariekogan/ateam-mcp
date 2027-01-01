@@ -9,7 +9,7 @@ Writes args/pa-build.json and args/pa-upload-<connector>.json.
 """
 import base64, json, os
 import make
-HERE = make.HERE; PA = os.path.join(make.SRC, "pa"); T = "personal-ai-assistant"
+HERE = make.HERE; PA = os.path.join(make.SRC, "pa"); T = os.environ.get("SOLUTION_ID", "personal-ai-assistant")
 
 SECRETARY, MAIL = make.SKILLS
 ASSISTANT = make.skill(
@@ -70,3 +70,4 @@ if __name__ == "__main__":
         u = {"solution_id": T, "connector_id": c, "replace": True,
              "files": [{"path": f["path"], "content_base64": base64.b64encode(f["content"].encode()).decode()} for f in a["mcp_store"][c]]}
         json.dump(u, open(os.path.join(HERE, "args", f"pa-upload-{c}.json"), "w"))
+    a.pop("mcp_store"); json.dump(a, open(os.path.join(HERE, "args", "pa-build-lite.json"), "w"), ensure_ascii=False)
