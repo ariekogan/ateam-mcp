@@ -102,23 +102,40 @@ function setLang(l) {
   document.querySelectorAll(".lang button").forEach((b) => b.classList.toggle("on", b.dataset.l === l));
   drawTabs(); draw();
 }
-document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", async () => { setLang(b.dataset.l); await mine("secretary.settings.save", { language: b.dataset.l }); }));
+let langPicked = false;
+document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", async () => { langPicked = true; setLang(b.dataset.l); if (S) S.language = b.dataset.l; await mine("secretary.settings.save", { language: b.dataset.l }); }));
 function drawTabs() {
   const nav = document.getElementById("tabs"); nav.innerHTML = "";
   t().tabs.forEach((name, i) => nav.append(el("button", { class: i === tab ? "on" : "", onclick: () => { tab = i; drawTabs(); draw(); } }, name + (i === 1 && state.waitingCount ? ` (${state.waitingCount})` : ""))));
 }
 
+let loads = 0;
+function showLoading() { if (S) return; main.innerHTML = ""; main.append(card(el("p", { class: "muted", text: lang === "he" ? "טוענת…" : "Loading…" }))); }
+function showError(msg) {
+  main.innerHTML = "";
+  const again = el("button", { class: "btn", onclick: () => { loads = 0; load(); } }, lang === "he" ? "לנסות שוב" : "Try again");
+  main.append(card(el("p", { class: "err", text: (lang === "he" ? "לא הצלחתי לטעון את הדף. " : "I couldn't load this page. ") + (msg ? "(" + msg + ")" : "") }), el("div", { class: "right" }, again)));
+}
 async function load() {
-  const r = await mine("secretary.settings");
-  if (!r || r.ok === false) { main.innerHTML = ""; main.append(card(el("p", { class: "err", text: (r && r.error) || "Could not load." }))); return; }
-  S = r.settings; state.waitingCount = r.counts.waiting_replies; state.counts = r.counts;
+  showLoading();
+  let r;
+  try { r = await mine("secretary.settings"); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
+  const good = r && r.ok !== false && r.settings && r.counts;
+  if (!good) {
+    // The secretary may still be starting (after a restart): try again by itself a few times before saying so.
+    if (!S && ++loads <= 4) { setTimeout(load, 3000 * loads); return; }
+    if (!S) showError((r && (r.error || r.text)) || "");
+    return;
+  }
+  loads = 0;
+  S = r.settings; state.waitingCount = r.counts.waiting_replies || 0; state.counts = r.counts;
   document.getElementById("title").textContent = S.assistant_name || "My Secretary";
-  if (S.language !== lang) setLang(S.language); else { drawTabs(); draw(); }
+  if (!langPicked && S.language && S.language !== lang) setLang(S.language); else { drawTabs(); draw(); }
 }
 
 async function draw() {
+  if (!S) { showLoading(); return; }
   main.innerHTML = "";
-  if (!S) return;
   try { await [home, replies, customers, playbook, settingsTab][tab](); } catch (e) { main.append(card(el("p", { class: "err", text: String(e.message || e) }))); }
 }
 

@@ -31,10 +31,14 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, email TEXT, at TEXT, kind TEXT, what TEXT, link TEXT)`,
   `CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, message_id TEXT, email TEXT, name TEXT, subject TEXT, kind TEXT, summary TEXT, text TEXT, status TEXT, reason TEXT, created_at TEXT, done_at TEXT)`,
 ];
+const TABLES = ["settings", "playbook", "customers", "events", "drafts"];
 const ready = new Set();
+// One trip when the tables are there (every open after the first): ask which exist, create only the missing ones.
 async function ensure(ctx) {
   if (ready.has(ctx.actorId)) return;
-  for (const s of SCHEMA) await exec(ctx, s);
+  let have = [];
+  try { have = (await query(ctx, "SELECT name FROM sqlite_master WHERE type='table'")).map((r) => r.name); } catch { have = []; }
+  for (let i = 0; i < SCHEMA.length; i++) if (!have.includes(TABLES[i])) await exec(ctx, SCHEMA[i]);
   ready.add(ctx.actorId);
 }
 
@@ -45,6 +49,24 @@ async function settings(ctx) {
   const out = { ...DEFAULTS };
   for (const r of rows) out[r.key] = r.value;
   return out;
+}
+// The page's first read, in ONE trip: the settings rows and the three counts together.
+const OVERVIEW_SQL = `SELECT 's' AS t, key AS a, value AS b FROM settings
+  UNION ALL SELECT 'w', COUNT(*), NULL FROM drafts WHERE status='waiting'
+  UNION ALL SELECT 'c', COUNT(*), NULL FROM customers
+  UNION ALL SELECT 'p', COUNT(*), SUM(approved) FROM playbook`;
+async function overview(ctx) {
+  let rows;
+  try { rows = await query(ctx, OVERVIEW_SQL); }
+  catch (e) { if (!/no such table/i.test(e.message)) throw e; ready.delete(ctx.actorId); await ensure(ctx); rows = await query(ctx, OVERVIEW_SQL); }
+  const s = { ...DEFAULTS }, counts = { waiting_replies: 0, customers: 0, playbook_kinds: 0, playbook_approved: 0 };
+  for (const r of rows) {
+    if (r.t === "s") s[r.a] = r.b;
+    else if (r.t === "w") counts.waiting_replies = Number(r.a) || 0;
+    else if (r.t === "c") counts.customers = Number(r.a) || 0;
+    else if (r.t === "p") { counts.playbook_kinds = Number(r.a) || 0; counts.playbook_approved = Number(r.b) || 0; }
+  }
+  return { settings: s, counts };
 }
 const lower = (s) => String(s || "").trim().toLowerCase();
 const shortId = () => "D-" + randomUUID().slice(0, 4).toUpperCase();
@@ -70,11 +92,8 @@ const tools = {
   "secretary.settings": {
     description: "This user's own secretary settings: assistant_name, language (en or he), send_mode (ask_first or automatic), signature, owner_name, business, setup_done. Also counts: waiting replies, customers, playbook kinds.",
     async handler(_a, ctx) {
-      const s = await settings(ctx);
-      const [w] = await query(ctx, "SELECT COUNT(*) AS n FROM drafts WHERE status='waiting'");
-      const [c] = await query(ctx, "SELECT COUNT(*) AS n FROM customers");
-      const [p] = await query(ctx, "SELECT COUNT(*) AS n, SUM(approved) AS ok FROM playbook");
-      return { ok: true, settings: s, counts: { waiting_replies: w.n, customers: c.n, playbook_kinds: p.n, playbook_approved: p.ok || 0 } };
+      const { settings: s, counts } = await overview(ctx);
+      return { ok: true, settings: s, counts };
     },
   },
   "secretary.settings.save": {
