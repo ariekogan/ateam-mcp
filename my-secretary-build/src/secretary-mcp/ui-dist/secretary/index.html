@@ -86,13 +86,21 @@ window.addEventListener("message", (e) => {
 });
 const mine = (tool, args = {}) => ask("mcp", { connectorId: CONNECTOR, tool, args });
 const core = (toolName, method, params) => ask("mcp", { toolName, args: { method, ...(params ? { params } : {}) } });
+// No raw technical text ever reaches a person: every error becomes plain words.
+function plain(err, fallback) {
+  const m = String((err && (err.error || err.message || err.text)) || err || "").toLowerCase();
+  if (m.includes("needs_click") || m.includes("clicks in the page")) return t().clickAgain;
+  if (m.includes("only the person") || m.includes("signed in, sees") || m.includes("key_has_no_person") || m.includes("no person")) return t().onlyYou;
+  if (m.includes("no_answer") || m.includes("timeout") || m.includes("timed out")) return t().slow;
+  return fallback || t().oops;
+}
 const toHost = (type, payload) => window.parent.postMessage({ source: "adas-plugin", message: { type, payload } }, "*");
 const chat = (context) => toHost("open-side-chat", { title: S.assistant_name || "Maya", welcome: t().intro, context });
 
 // ---------- words ----------
 const T = {
   en: { tabs: ["Home", "Replies", "Customers", "Playbook", "Settings"], dir: "ltr",
-    on: "Working for you", off: "Not reading your mail yet", loading: "Loading…", cantLoad: "I couldn't load this page.", again: "Try again",
+    on: "Working for you", off: "Not reading your mail yet", loading: "Loading…", cantLoad: "I couldn't load this page.", again: "Try again", oops: "Something went wrong. Please try again.", clickAgain: "Press Connect once more to open Google's sign-in.", onlyYou: "Your own mail can be connected only by you, signed in as yourself.", slow: "I'm not answering right now. Please try again in a minute.", badPhone: "That number didn't work. Check it and try again.", badCode: "That code didn't match. Check it and try again.",
     hi: (n) => `Hi, I'm ${n}, your personal secretary`, intro: "I answer your clients' emails, keep your documents in order, and tell you what's important. You approve every reply until you trust me.",
     morning: (o) => (new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening") + (o ? ", " + o : ""),
     summary: (w, c) => w ? `${w} ${w === 1 ? "reply waits" : "replies wait"} for you.` : c ? "Nothing waits for you right now." : "Nothing yet. I start when your mail is connected.",
@@ -119,7 +127,7 @@ const T = {
     t4: "What I can reach", t5: "My name", t5d: "Clients see emails from you, never from me. This is only what you call me.",
     saving: "Saving…", saved: "Saved", autosave: "Changes save by themselves" },
   he: { tabs: ["בית", "תשובות", "לקוחות", "ספר עבודה", "הגדרות"], dir: "rtl",
-    on: "עובדת בשבילך", off: "עוד לא קוראת את המייל שלך", loading: "טוענת…", cantLoad: "לא הצלחתי לטעון את הדף.", again: "לנסות שוב",
+    on: "עובדת בשבילך", off: "עוד לא קוראת את המייל שלך", loading: "טוענת…", cantLoad: "לא הצלחתי לטעון את הדף.", again: "לנסות שוב", oops: "משהו השתבש. כדאי לנסות שוב.", clickAgain: "צריך ללחוץ שוב על לחבר כדי לפתוח את הכניסה של Google.", onlyYou: "רק בעל המייל יכול לחבר אותו, אחרי כניסה לחשבון שלו.", slow: "אני לא עונה כרגע. כדאי לנסות שוב בעוד דקה.", badPhone: "המספר לא עבד. כדאי לבדוק ולנסות שוב.", badCode: "הקוד לא תאם. כדאי לבדוק ולנסות שוב.",
     hi: (n) => `שלום, אני ${n}, המזכירה האישית שלך`, intro: "אני עונה למיילים של הלקוחות שלך, מסדרת את המסמכים ומעדכנת אותך במה שחשוב. בהתחלה, כל תשובה יוצאת רק באישורך.",
     morning: (o) => (new Date().getHours() < 12 ? "בוקר טוב" : new Date().getHours() < 18 ? "צהריים טובים" : "ערב טוב") + (o ? ", " + o : ""),
     summary: (w, c) => w ? `${w} תשובות מחכות לך.` : c ? "שום דבר לא מחכה לך כרגע." : "עוד אין כלום. אני מתחילה כשהמייל שלך מחובר.",
@@ -188,22 +196,32 @@ function showError(msg) {
 async function load() {
   showLoading();
   let r;
+  const boxRead = inbox(); // both reads at once
   try { r = await mine("secretary.settings"); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
   if (!(r && r.ok !== false && r.settings && r.counts)) {
-    if (!S && ++loads <= 4) { setTimeout(load, 3000 * loads); return; } // still starting after a restart
-    if (!S) showError((r && (r.error || r.text)) || "");
+    if (!S && ++loads <= 6) { setTimeout(load, [500, 1000, 1500, 2500, 4000, 6000][loads - 1]); return; } // my part may still be starting
+    if (!S) showError("");
     return;
   }
   loads = 0;
   S = r.settings; state.waitingCount = r.counts.waiting_replies || 0; state.counts = r.counts;
+  await boxRead; state.fresh = Date.now();
   if (!langPicked && S.language && S.language !== lang) setLang(S.language); else { drawHeader(); drawTabs(); draw(); }
-  inbox().then(() => drawHeader());
+  saveCache();
+}
+// What the page showed last time, so it can draw at once on the next opening (then the real read replaces it).
+const CACHE = "maya-page:" + location.pathname;
+function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify({ S, counts: state.counts, waitingCount: state.waitingCount, box: state.box, listener: state.listener, gmailReady: state.gmailReady, mailOn: state.mailOn })); } catch {} }
+function fromCache() {
+  try { const c = JSON.parse(localStorage.getItem(CACHE) || "null"); if (!c || !c.S) return false;
+    S = c.S; Object.assign(state, { counts: c.counts, waitingCount: c.waitingCount, box: c.box, listener: c.listener, gmailReady: c.gmailReady, mailOn: c.mailOn, inboxError: "", fresh: Date.now() });
+    return true; } catch { return false; }
 }
 // The person's own Gmail and whether Maya reads it (the platform's own-inbox door).
 async function inbox() {
   const r = await core("cp.own_inbox_api", "list");
   const box = r && r.ok && r.inboxes && r.inboxes[0], l = box && box.listeners && box.listeners[0];
-  state.box = box || null; state.listener = l || null; state.inboxError = (!box || !l) ? ((r && r.error) || "") : "";
+  state.box = box || null; state.listener = l || null; state.inboxError = (!box || !l) ? ((r && r.error) ? plain(r) : "") : "";
   state.gmailReady = !!(box && box.connected && !box.sign_in_needed); state.mailOn = !!(l && l.on);
   return state;
 }
@@ -213,14 +231,14 @@ async function draw() {
   const mine_ = ++drawing;
   const out = document.createElement("div"); out.style.display = "contents";
   try { await [home, replies, customers, playbook, settingsTab][tab](out); }
-  catch (e) { out.append(card(el("p", { class: "err", text: String((e && e.message) || e) }))); }
+  catch (e) { out.append(card(el("p", { class: "err", text: t().oops }))); }
   if (mine_ !== drawing) return; // a newer tab was opened meanwhile
   main.innerHTML = ""; main.append(out);
 }
 
 // ---------- Home ----------
 async function home(out) {
-  await inbox();
+  if (!state.fresh || Date.now() - state.fresh > 5000) { await inbox(); state.fresh = Date.now(); }
   const c = state.counts || {};
   const setupSteps = [state.mailOn, !!state.waLinked, !!state.driveOk, (c.playbook_kinds || 0) > 0];
   const started = state.mailOn || c.customers > 0 || c.waiting_replies > 0;
@@ -249,7 +267,7 @@ function emailRow(n, icon) {
   if (btn) btn.addEventListener("click", async () => {
     btn.disabled = true;
     const a = !state.gmailReady ? await ask("connect-service", { service: box.service }) : await core("cp.own_inbox_api", "turn", { inbox: box.inbox, skill: l.skill, trigger: l.trigger, on: !state.mailOn });
-    if (a && a.ok === false && a.error && a.error !== "no_answer") { say.textContent = a.error; btn.disabled = false; return; }
+    if (a && a.ok === false && a.error && a.error !== "no_answer") { say.textContent = plain(a); btn.disabled = false; return; }
     await inbox(); drawHeader(); draw();
   });
   return icon ? el("div", {}, el("div", { class: "item" }, el("span", { class: "ico", text: "✉️" }), el("div", { class: "grow" }, el("div", { text: "Gmail" }), el("div", { class: "sub", text: sub })), state.mailOn ? el("span", { class: "ok", text: "✓" }) : btn), say)
@@ -269,11 +287,11 @@ function whatsappRow(n, icon) {
     if (!challenge) {
       const r = await core("cp.notif_api", "linkChannelStart", { channel: "whatsapp", handle: phone.value.trim() });
       if (r && r.ok && r.challenge_id) { challenge = r.challenge_id; say.textContent = r.sent_by === "sms" ? t().checkSms : t().checkWa; code.hidden = false; go2.textContent = t().check; code.focus(); }
-      else say.textContent = (r && (r.error || r.message)) || "Could not send a code.";
+      else say.textContent = plain(r, t().badPhone);
     } else {
       const r = await core("cp.notif_api", "linkChannelVerify", { challenge_id: challenge, code: code.value.trim() });
       if (r && r.ok) { state.waLinked = r.handle || phone.value; draw(); return; }
-      say.textContent = (r && (r.error || r.message)) || "Wrong code.";
+      say.textContent = plain(r, t().badCode);
     }
     go2.disabled = false;
   });
@@ -291,7 +309,7 @@ function driveRow(n, icon) {
     b.disabled = true;
     const r = await ask("connect-service", { service: "google_drive" });
     if (r && r.connected) { state.driveOk = r.account || true; draw(); return; }
-    if (r && r.error && r.error !== "no_answer") say.textContent = r.error;
+    if (r && r.error && r.error !== "no_answer") say.textContent = plain(r);
     b.disabled = false;
   });
   const okNow = state.driveOk;
@@ -319,9 +337,9 @@ async function replies(out) {
     const bSend = el("button", { class: "btn" }, t().send), bChange = el("button", { class: "btn soft" }, t().change), bSkip = el("button", { class: "btn soft" }, t().skip);
     bSend.addEventListener("click", async () => {
       bSend.disabled = true;
-      if (!edit.hidden) { const c = await mine("secretary.drafts.change", { draft_id: d.id, text: edit.value }); if (!(c && c.ok)) { say.textContent = (c && c.error) || ""; bSend.disabled = false; return; } }
+      if (!edit.hidden) { const c = await mine("secretary.drafts.change", { draft_id: d.id, text: edit.value }); if (!(c && c.ok)) { say.textContent = plain(c); bSend.disabled = false; return; } }
       const a = await mine("secretary.drafts.send", { draft_id: d.id });
-      if (a && a.ok) { say.textContent = t().sent; setTimeout(load, 900); } else { say.textContent = (a && a.error) || ""; bSend.disabled = false; }
+      if (a && a.ok) { say.textContent = t().sent; setTimeout(load, 900); } else { say.textContent = plain(a); bSend.disabled = false; }
     });
     bChange.addEventListener("click", () => { edit.hidden = false; text.hidden = true; bChange.hidden = true; edit.focus(); });
     bSkip.addEventListener("click", async () => { bSkip.disabled = true; await mine("secretary.drafts.drop", { draft_id: d.id }); load(); });
@@ -355,7 +373,7 @@ async function one(email) {
   const r = await mine("secretary.customer", { email });
   main.innerHTML = "";
   main.append(el("div", {}, el("button", { class: "link", onclick: () => draw() }, (lang === "he" ? "→ " : "← ") + t().back)));
-  if (!r || !r.ok) { main.append(card(el("p", { class: "err", text: (r && r.error) || "" }))); return; }
+  if (!r || !r.ok) { main.append(card(el("p", { class: "err", text: plain(r) }))); return; }
   const c = r.customer;
   main.append(card(el("div", { class: "row" }, el("span", { class: "ini", text: initials(c.name || c.email) }), el("div", { class: "grow" }, el("h2", { dir: "auto", text: c.name || c.email }), el("div", { class: "sub", dir: "auto", text: [c.organization, c.place].filter(Boolean).join(" · ") }))),
     el("p", { dir: "ltr", style: "margin-top:12px", text: [c.email, c.phone].filter(Boolean).join(" · ") }), c.notes ? el("p", { dir: "auto", style: "margin-top:8px", text: c.notes }) : null));
@@ -383,7 +401,7 @@ async function playbook(out) {
     ok.addEventListener("click", async () => {
       ok.disabled = true;
       const a = await mine("secretary.playbook.save", { kind: k.kind, label: k.label, action: edit.hidden ? k.action : edit.value, example: k.example || "", count: k.count || 0, approved: true });
-      if (a && a.ok) { setTimeout(load, 300); } else { say.textContent = (a && a.error) || ""; ok.disabled = false; }
+      if (a && a.ok) { setTimeout(load, 300); } else { say.textContent = plain(a); ok.disabled = false; }
     });
     ch.addEventListener("click", () => { edit.hidden = false; act.hidden = true; ch.hidden = true; edit.focus(); });
     out.append(card(el("div", { class: "row", style: "align-items:flex-start" }, el("div", { class: "grow" }, el("b", { dir: "auto", style: "font-size:17px", text: k.label }), act, edit, el("div", { class: "sub", style: "margin-top:6px", text: t().like(k.count || 0) })),
@@ -397,7 +415,7 @@ async function save(fields, say) {
   if (say) say.textContent = t().saving;
   const a = await mine("secretary.settings.save", fields);
   if (a && a.ok) { Object.assign(S, fields); if (say) { say.textContent = t().saved; setTimeout(() => { if (say.textContent === t().saved) say.textContent = ""; }, 1500); } drawHeader(); return true; }
-  if (say) say.textContent = (a && a.error) || "";
+  if (say) say.textContent = a && a.ok === false ? plain(a) : "";
   return false;
 }
 function inlineEdit(fields, onDone) {
@@ -459,6 +477,7 @@ async function settingsTab(out) {
 }
 
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-setLang("en"); load();
+if (fromCache()) { setLang(S.language || "en"); } else setLang("en");
+load();
 </script>
 </body></html>
