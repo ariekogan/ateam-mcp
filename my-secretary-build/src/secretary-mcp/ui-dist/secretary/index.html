@@ -35,13 +35,12 @@ label{display:block;font-weight:600;margin:12px 0 6px}
 <script>
 // ---------- talking to the host ----------
 const waiting = {}; let CONNECTOR = "secretary-mcp";
-function post(message) { parent.postMessage({ source: "adas-plugin", message }, "*"); }
 function ask(kind, payload) {
   return new Promise((done) => {
     const requestId = kind + "-" + Date.now() + "-" + Math.random().toString(36).slice(2);
     waiting[requestId] = done;
-    if (kind === "connect-service") post({ action: "connect-service", payload: { requestId, ...payload } });
-    else post({ action: "mcp-call", payload: { requestId, ...payload } });
+    if (kind === "connect-service") window.parent.postMessage({ source: "adas-plugin", message: { action: "connect-service", payload: { requestId, service: payload.service } } }, "*");
+    else window.parent.postMessage({ source: "adas-plugin", message: { action: "mcp-call", payload: { requestId, ...payload } } }, "*");
     setTimeout(() => { if (waiting[requestId]) { delete waiting[requestId]; done({ ok: false, error: "no_answer" }); } }, 60000);
   });
 }
@@ -126,7 +125,7 @@ async function draw() {
 // ---------- Home: welcome + setup ----------
 async function home() {
   main.append(el("div", { class: "card hello" }, el("div", { class: "face", text: "👩‍💼" }), el("h2", { text: t().hi(S.assistant_name || "Maya") }), el("p", { text: t().intro }),
-    el("div", { class: "right", style: "justify-content:center" }, el("button", { class: "btn light", onclick: () => post({ type: "open-side-chat", payload: { title: S.assistant_name, welcome: t().intro, context: "secretary setup" } }) }, "💬 " + t().askMe))));
+    el("div", { class: "right", style: "justify-content:center" }, el("button", { class: "btn light", onclick: () => window.parent.postMessage({ source: "adas-plugin", message: { type: "open-side-chat", payload: { title: S.assistant_name, welcome: t().intro, context: "secretary setup" } } }, "*") }, "💬 " + t().askMe))));
   if (S.setup_done === "yes" && state.waitingCount) main.append(card(el("div", { class: "row" }, el("div", { class: "grow" }, el("h2", { text: `${t().tabs[1]}: ${state.waitingCount}` })), el("button", { class: "btn", onclick: () => { tab = 1; drawTabs(); draw(); } }, t().open))));
   main.append(el("p", { class: "muted", text: t().need }));
   const inbox = await core("cp.own_inbox_api", "list");
@@ -173,7 +172,7 @@ async function home() {
   main.append(step(3, t().s3, false, s3, b3));
   // 4. Learn from mail
   const b4 = el("button", { class: "btn light" }, t().learn);
-  b4.addEventListener("click", () => post({ type: "send-message", payload: { text: t().learnTxt } }));
+  b4.addEventListener("click", () => window.parent.postMessage({ source: "adas-plugin", message: { type: "send-message", payload: { text: t().learnTxt } } }, "*"));
   main.append(step(4, t().s4, state.counts.playbook_kinds > 0, el("div", { class: "say", text: t().s4d }), b4));
   // 5. Playbook
   main.append(step(5, t().s5, state.counts.playbook_kinds > 0 && state.counts.playbook_approved >= state.counts.playbook_kinds, el("div", { class: "say", text: `${t().s5d} (${state.counts.playbook_approved || 0}/${state.counts.playbook_kinds || 0})` }), el("button", { class: "btn light", onclick: () => { tab = 3; drawTabs(); draw(); } }, t().tabs[3])));

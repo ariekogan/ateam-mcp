@@ -1,0 +1,33 @@
+[
+ {
+  "name": "logs-before",
+  "tool": "ateam_connector_logs",
+  "args": {
+   "solution_id": "my-secretary",
+   "connector_id": "secretary-mcp",
+   "limit": 80
+  }
+ },
+ {
+  "name": "upload",
+  "tool": "ateam_upload_connector",
+  "argsFile": "args/upload.json",
+  "args": {}
+ },
+ {
+  "name": "logs-after",
+  "tool": "ateam_connector_logs",
+  "args": {
+   "solution_id": "my-secretary",
+   "connector_id": "secretary-mcp",
+   "limit": 60
+  }
+ },
+ {
+  "name": "widgets",
+  "tool": "ateam_get_widget_catalog",
+  "args": {
+   "solution_id": "my-secretary"
+  }
+ }
+]
