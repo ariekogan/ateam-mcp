@@ -31,6 +31,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import express from "express";
 import { createServer } from "./server.js";
 import { MCP_VERSION } from "./tools.js";
+import { toolCatalog } from "./catalog.js";
 import {
   clearSession, setSessionCredentials, parseApiKey, whoami, baseUrlForKeyEnv, getCredentials,
   startSessionSweeper, getSessionStats, sweepStaleSessions,
@@ -300,6 +301,18 @@ export function startHttpServer(port = 3100) {
       transport: "http",
       sessions: getSessionStats(),
     });
+  });
+
+  // ─── Catalog: every listed tool, whatever a session is offered ──
+  // For the platform only (x-adas-token, the same gate as its sign-in): SysAdmin's A-Team MCP screen shows what this
+  // server offers from here, so that screen cannot go stale. tools/list cannot answer it: it lists what ONE session may
+  // see, and a platform session is not offered the workspace tools (toolsFor in tools.js).
+  app.get("/catalog", platformGate, (req, res) => {
+    if (!req.platformPrincipal) {
+      res.status(401).json({ ok: false, error: "The catalog is for the platform: send x-adas-token." });
+      return;
+    }
+    res.json({ ok: true, version: MCP_VERSION, startedAt: STARTED_AT, tools: toolCatalog() });
   });
 
   // ─── Get API Key — redirect to the addressed environment's key page. ──
