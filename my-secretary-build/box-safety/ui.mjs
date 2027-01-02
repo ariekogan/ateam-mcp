@@ -7,7 +7,8 @@ const { APP, WHO, ACCOUNT, WORLD, DO = "connect" } = process.env;
 const tok = JSON.parse(fs.readFileSync("/oi/people.json", "utf8"))[WHO].token, tenant = JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString()).tenant;
 const flat = (s) => String(s || "").replace(/\s+/g, " ").trim(), log = (...a) => console.log(`[${WHO}]`, ...a);
 const browser = await chromium.launch({ args: [`--host-resolver-rules=MAP accounts.google.com ${WORLD}`] });
-const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, ignoreHTTPSErrors: true, colorScheme: "light" });
+const PHONE = DO === "phone";
+const ctx = await browser.newContext({ viewport: PHONE ? { width: 390, height: 844 } : { width: 1280, height: 800 }, ...(PHONE ? { isMobile: true, hasTouch: true } : {}), deviceScaleFactor: 1, ignoreHTTPSErrors: true, colorScheme: "light" });
 // The shared sign-in return address of the test boxes does not know this box's sign-in (no public certificate): hand the return
 // straight to this box's own app, exactly as the shared address would have.
 await ctx.route(/^https:\/\/oauth\.dev-n\.ateam-ai\.com\//, (r) => r.fulfill({ status: 302, headers: { location: r.request().url().replace(/^https:\/\/oauth\.dev-n\.ateam-ai\.com/, APP) } }));
@@ -18,6 +19,23 @@ await page.goto(APP + "/", { waitUntil: "domcontentloaded" });
 await page.goto(`${APP}/auth/callback#token=${encodeURIComponent(tok)}&tenant=${encodeURIComponent(tenant)}&new=false`);
 await page.waitForURL((u) => !/auth\/callback/.test(String(u)), { timeout: 30000 }); await page.waitForLoadState("networkidle").catch(() => {});
 const frame = async () => { for (const end = Date.now() + 90000; Date.now() < end; await page.waitForTimeout(500)) { const f = page.frames().find((x) => /\/mcp-ui\/.*secretary/.test(x.url())); if (f) return f; } throw new Error("Maya's page did not open by itself"); };
+if (PHONE) {
+  const found = () => page.frames().find((x) => /\/mcp-ui\/.*secretary/.test(x.url()));
+  await page.waitForTimeout(8000); await shot();
+  log("390 wide, after sign-in, Maya's page there by itself:", !!found(), "| the screen shows:", flat(await page.locator("body").innerText()).slice(0, 300));
+  if (!found()) {
+    for (const name of [/^Apps$/i, /My Secretary/i]) {
+      const el = page.getByText(name).first();
+      if (await el.count()) { await el.click({ timeout: 5000 }).catch((e) => log("could not tap", String(name), String(e).slice(0, 120))); log("tapped", String(name)); await page.waitForTimeout(3000); await shot(); }
+      else log("nothing named", String(name), "on the screen");
+    }
+  }
+  const t1 = Date.now(); let f = null;
+  for (let i = 0; i < 40 && !(f = found()); i++) await page.waitForTimeout(500);
+  if (!f) log("no Maya page after 20 s; the screen shows:", flat(await page.locator("body").innerText()).slice(0, 300));
+  else { await f.locator("#main .card").first().waitFor({ timeout: 60000 }).catch(() => {}); log(`Maya's page at 390 wide, content ${Date.now() - t1} ms after the tap:`, flat(await f.locator("#main").innerText().catch(() => "")).slice(0, 200)); }
+  await shot(); await browser.close(); process.exit(0);
+}
 try {
   const f = await frame(); await f.locator("#main .card").first().waitFor({ timeout: 60000 });
   log(`Maya's page opened by itself, content after ${Date.now() - t0} ms:`, flat(await f.locator("#main").innerText()).slice(0, 160)); await shot();

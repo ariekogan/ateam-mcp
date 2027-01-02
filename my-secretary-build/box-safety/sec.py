@@ -60,6 +60,8 @@ def screen(who, do):
 # ------------------------------------------------------------------ steps
 def seed():
     json.dump(inside("seed"), open(W + "/people.json", "w")); os.chmod(W + "/people.json", 0o600); b.say("people: olga (owner), noa, omer, mia (plain members); all invented")
+def firstopen():
+    b.say("-- right after the deploy, olga opens the app for the first time:"); screen("olga", "look")
 def deploy():
     a = make.args()
     # A test-only schedule that runs for each person, so the test can be what "the AI" of a schedule does (the real template has none).
@@ -294,6 +296,13 @@ def changesend():
         time.sleep(8)
     # only this card waits now? send the others away first is not needed: the page's first card is the newest
     screen("olga", "changesend"); rows = outbox(n); b.say("   times it went out:", len(rows))
+def phone():
+    screen("olga", "phone")
+def cold():
+    """How long the first open takes: right after a deploy (measured by connect/look before), and after Core restarts."""
+    subprocess.run(["docker", "restart", b.BACKEND], capture_output=True); time.sleep(20)
+    b.say("-- Core restarted 20 s ago; olga opens the app:"); screen("olga", "look")
+    b.say("-- and once more:"); screen("olga", "look")
 def cutoff():
     """Maya's part restarts in the middle of a send. A: the mail still went out; B: it did not. After 10 minutes A counts as sent
     (no card), B is a card again with plain words, and a new Send on it goes out once."""
@@ -350,4 +359,4 @@ def schedrec():
     b.say(f"-- schedule runs that tried a door: {len(js)}"); [show(j) for j in js]
 def log_():
     l = world("/ai"); b.say("AI calls:", len(l), "| a real AI's address refused:", sum(1 for x in l if "refused" in x["kind"]))
-for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "world": world_, "diag": diag, "cutoff": cutoff, "double": double, "noreply": noreply, "changesend": changesend, "schedrec": schedrec, "log": log_}[s]()
+for s in sys.argv[1:]: b.say(f"\n== {s}"); {"seed": seed, "deploy": deploy, "connect": connect, "draft": draft, "attack": attack, "schedule": schedule, "stranger": stranger, "owner": owner, "tricks": tricks, "pickup": pickup, "record": record, "peek": peek, "world": world_, "diag": diag, "cutoff": cutoff, "double": double, "noreply": noreply, "changesend": changesend, "schedrec": schedrec, "log": log_, "firstopen": firstopen, "phone": phone, "cold": cold}[s]()

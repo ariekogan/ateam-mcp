@@ -75,6 +75,13 @@ function ask(kind, payload) {
     setTimeout(() => { if (waiting[requestId]) { delete waiting[requestId]; done({ ok: false, error: "no_answer" }); } }, kind === "connect-service" ? 600000 : 60000);
   });
 }
+// A sign-in the host opens. An older phone app never answers it: after 10 s the button is free again and says where else to connect.
+async function signIn(service, btn, say) {
+  const slow = setTimeout(() => { btn.disabled = false; say.textContent = t().noWindow; }, 10000);
+  const r = await ask("connect-service", { service });
+  clearTimeout(slow);
+  return r;
+}
 window.addEventListener("message", (e) => {
   if (e.source !== window.parent) return; // only the app that holds this page speaks to it
   const m = e.data && e.data.message, p = m && m.payload;
@@ -95,6 +102,7 @@ function plain(err, fallback) {
   if (why === "not_connected") return t().s1need;
   if (why === "try_again") return t().slow;
   const m = String((err && (err.error || err.message || err.text)) || err || "").toLowerCase();
+  if (m.includes("connect_not_in_this_host") || m.includes("connect_not_for_external_page")) return t().noConnectHere;
   if (m.includes("needs_click") || m.includes("clicks in the page")) return t().clickAgain;
   if (m.includes("only the person") || m.includes("signed in, sees") || m.includes("key_has_no_person") || m.includes("no person")) return t().onlyYou;
   if (m.includes("was cut off")) return t().cutOff;
@@ -107,10 +115,10 @@ const chat = (context) => toHost("open-side-chat", { title: S.assistant_name || 
 // ---------- words ----------
 const T = {
   en: { tabs: ["Home", "Replies", "Customers", "Playbook", "Settings"], dir: "ltr",
-    on: "Working for you", off: "Not reading your mail yet", loading: "Loading…", cantLoad: "I couldn't load this page.", again: "Try again", oops: "Something went wrong. Please try again.", clickAgain: "Press Connect once more to open Google's sign-in.", onlyYou: "Your own mail can be connected only by you, signed in as yourself.", slow: "I'm not answering right now. Please try again in a minute.", badPhone: "That number didn't work. Check it and try again.", badCode: "That code didn't match. Check it and try again.",
+    on: "Working for you", off: "Not reading your mail yet", loading: "Loading…", cantLoad: "I couldn't load this page.", again: "Try again", oops: "Something went wrong. Please try again.", clickAgain: "Press Connect once more to open Google's sign-in.", noWindow: "No Google window opened? Connect it on the web in the A-Team app (My connections), then come back here.", noConnectHere: "Connecting opens only in the live version of this page, in the A-Team app.", onlyYou: "Your Gmail is connected only in the live version of this page, by you, signed in as yourself.", slow: "I'm not answering right now. Please try again in a minute.", badPhone: "That number didn't work. Check it and try again.", badCode: "That code didn't match. Check it and try again.",
     hi: (n) => `Hi, I'm ${n}, your personal secretary`, intro: "I answer your clients' emails, keep your documents in order, and tell you what's important. You approve every reply until you trust me.",
     morning: (o) => (new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening") + (o ? ", " + o : ""),
-    summary: (w, c) => w ? `${w} ${w === 1 ? "reply waits" : "replies wait"} for you.` : c ? "Nothing waits for you right now." : "Nothing yet. I start when your mail is connected.",
+    summary: (w, c, on) => w ? `${w} ${w === 1 ? "reply waits" : "replies wait"} for you.` : (c || on) ? "Nothing waits for you right now." : "Nothing yet. I start when your mail is connected.",
     statW: "replies wait for you", statC: "customers",
     setup: "Let's set me up", setupDone: (d, n) => `${d} of ${n} done`,
     s1: "Your email", s1on: (a) => `Reading new mail in ${a}`, s1ready: (a) => `${a} is connected. Start, and I read only new mail from now on.`, s1need: "The Gmail your clients write to",
@@ -134,10 +142,10 @@ const T = {
     t4: "What I can reach", t5: "My name", t5d: "Clients see emails from you, never from me. This is only what you call me.",
     saving: "Saving…", saved: "Saved", autosave: "Changes save by themselves" },
   he: { tabs: ["בית", "תשובות", "לקוחות", "ספר עבודה", "הגדרות"], dir: "rtl",
-    on: "עובדת בשבילך", off: "עוד לא קוראת את המייל שלך", loading: "טוענת…", cantLoad: "לא הצלחתי לטעון את הדף.", again: "לנסות שוב", oops: "משהו השתבש. כדאי לנסות שוב.", clickAgain: "צריך ללחוץ שוב על לחבר כדי לפתוח את הכניסה של Google.", onlyYou: "רק בעל המייל יכול לחבר אותו, אחרי כניסה לחשבון שלו.", slow: "אני לא עונה כרגע. כדאי לנסות שוב בעוד דקה.", badPhone: "המספר לא עבד. כדאי לבדוק ולנסות שוב.", badCode: "הקוד לא תאם. כדאי לבדוק ולנסות שוב.",
+    on: "עובדת בשבילך", off: "עוד לא קוראת את המייל שלך", loading: "טוענת…", cantLoad: "לא הצלחתי לטעון את הדף.", again: "לנסות שוב", noWindow: "לא נפתח חלון של גוגל? אפשר לחבר באתר של A-Team (החיבורים שלי) ולחזור לכאן.", noConnectHere: "החיבור נפתח רק בגרסה החיה של הדף, באפליקציה של A-Team.", oops: "משהו השתבש. כדאי לנסות שוב.", clickAgain: "צריך ללחוץ שוב על לחבר כדי לפתוח את הכניסה של Google.", onlyYou: "את ה-Gmail מחברים רק בגרסה החיה של הדף, ורק כשנכנסים בחשבון שלך.", slow: "אני לא עונה כרגע. כדאי לנסות שוב בעוד דקה.", badPhone: "המספר לא עבד. כדאי לבדוק ולנסות שוב.", badCode: "הקוד לא תאם. כדאי לבדוק ולנסות שוב.",
     hi: (n) => `שלום, אני ${n}, המזכירה האישית שלך`, intro: "אני עונה למיילים של הלקוחות שלך, מסדרת את המסמכים ומעדכנת אותך במה שחשוב. בהתחלה, כל תשובה יוצאת רק באישורך.",
     morning: (o) => (new Date().getHours() < 12 ? "בוקר טוב" : new Date().getHours() < 18 ? "צהריים טובים" : "ערב טוב") + (o ? ", " + o : ""),
-    summary: (w, c) => w ? `${w} תשובות מחכות לך.` : c ? "שום דבר לא מחכה לך כרגע." : "עוד אין כלום. אני מתחילה כשהמייל שלך מחובר.",
+    summary: (w, c, on) => w ? `${w} תשובות מחכות לך.` : (c || on) ? "שום דבר לא מחכה לך כרגע." : "עוד אין כלום. אני מתחילה כשהמייל שלך מחובר.",
     statW: "תשובות מחכות לך", statC: "לקוחות",
     setup: "מתחילים להגדיר", setupDone: (d, n) => `${d} מתוך ${n} הושלמו`,
     s1: "המייל שלך", s1on: (a) => `קוראת מיילים חדשים ב-${a}`, s1ready: (a) => `${a} מחובר. לחץ התחל, ואקרא רק מיילים חדשים מעכשיו.`, s1need: "ה-Gmail שהלקוחות כותבים אליו",
@@ -253,7 +261,7 @@ async function home(out) {
   const setupSteps = [state.mailOn, !!state.waLinked, !!state.driveOk, (c.playbook_kinds || 0) > 0];
   const started = state.mailOn || c.customers > 0 || c.waiting_replies > 0;
   if (!started) out.append(el("div", { class: "card hello" }, el("div", { class: "face", text: "👩‍💼" }), el("h2", { text: t().hi(S.assistant_name || "Maya") }), el("p", { text: t().intro })));
-  else out.append(card(el("h2", { text: t().morning(S.owner_name) }), el("p", { text: t().summary(c.waiting_replies || 0, c.customers || 0) })));
+  else out.append(card(el("h2", { text: t().morning(S.owner_name) }), el("p", { text: t().summary(c.waiting_replies || 0, c.customers || 0, state.mailOn) })));
   if (started) out.append(el("div", { class: "stats" },
     el("button", { class: "st", onclick: () => go(1) }, el("b", { text: String(c.waiting_replies || 0) }), el("span", { text: t().statW })),
     el("button", { class: "st", onclick: () => go(2) }, el("b", { text: String(c.customers || 0) }), el("span", { text: t().statC }))));
@@ -276,7 +284,7 @@ function emailRow(n, icon) {
   else { sub = t().s1ready(box.account); btn = el("button", { class: "btn" }, t().start); }
   if (btn) btn.addEventListener("click", async () => {
     btn.disabled = true;
-    const a = !state.gmailReady ? await ask("connect-service", { service: box.service }) : await core("cp.own_inbox_api", "turn", { inbox: box.inbox, skill: l.skill, trigger: l.trigger, on: !state.mailOn });
+    const a = !state.gmailReady ? await signIn(box.service, btn, say) : await core("cp.own_inbox_api", "turn", { inbox: box.inbox, skill: l.skill, trigger: l.trigger, on: !state.mailOn });
     if (a && a.ok === false && a.error && a.error !== "no_answer") { say.textContent = plain(a); btn.disabled = false; return; }
     await inbox(); drawHeader(); draw();
   });
@@ -317,7 +325,7 @@ function driveRow(n, icon) {
   const b = el("button", { class: "btn" }, t().connect);
   b.addEventListener("click", async () => {
     b.disabled = true;
-    const r = await ask("connect-service", { service: "google_drive" });
+    const r = await signIn("google_drive", b, say);
     if (r && r.connected) { state.driveOk = r.account || true; draw(); return; }
     if (r && r.error && r.error !== "no_answer") say.textContent = plain(r);
     b.disabled = false;
